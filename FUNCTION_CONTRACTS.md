@@ -8,7 +8,8 @@ their assigned modules.
 General conventions across engine modules:
 - `trailIds` inputs accept `Set<string>` or `string[]` (normalized internally via `Set`).
 - Transaction `status`: missing `tx.status` (e.g. in `src/data/data.json`) is treated as `'settled'`. Only `'settled'` transactions participate in graph/ledger/simulation calculations; self-transfers (`from === to`) are excluded.
-- Timestamps (`atMs`, `nowMs`, `frozen[accountId]`) are epoch milliseconds (`number`).
+- Timestamps (`atMs`, `nowMs`, `frozen[accountId]`) are epoch milliseconds (`number`). Monetary amounts are INR (`number`).
+- Equal-timestamp ordering: tie-breaking by `tx.id` ascending is a deterministic computational convention, not proof of real-world transaction order.
 - Existing production detection rules in `src/detect.js` remain unchanged.
 
 ---
@@ -20,10 +21,15 @@ Module: `src/timegraph.js`
 Function:
 `buildTimeGraph(transactions, trailIds)`
 
+Inputs:
+- `transactions`: `Array<Transaction>` (empty/null safely treated as `[]`)
+- `trailIds`: `Set<string> | string[]`
+
 Behavior:
-- Normalizes `trailIds` to a `Set<string>`, excludes self-transfers (`from === to`) and non-settled transactions.
-- Sorts events deterministically by `t = Date.parse(tx.timestamp)` ascending, tie-breaking by `tx.id` ascending.
-- Creates one shared vertex per `(accountId, t)`. Same-timestamp transfers are treated as simultaneous; the graph is not claimed to be strictly acyclic when same-timestamp round trips occur. (If strict DAG ordering becomes necessary later, event-order nodes with an explicit ordering rule can be introduced.)
+- Normalizes `trailIds` to a `Set<string>`, excludes self-transfers (`from === to`) and non-settled transactions (`tx.status !== undefined && tx.status !== 'settled'`).
+- Sorts valid transactions deterministically by `t = Date.parse(tx.timestamp)` ascending, tie-breaking by `tx.id` ascending (computational convention only; simultaneous transfers at equal `t` are treated as concurrent).
+- Creates one shared vertex per `(accountId, t)`. Because same-timestamp round trips can create cycles inside a timestamp bucket, the graph is **not** claimed to be a strict DAG. (If strict DAG ordering is needed later, event-order nodes with an explicit ordering rule may be introduced.)
+- Links consecutive active timestamps `t -> tNext` of the same account via `'carry'` edges.
 
 Returns:
 - `nodes`: `Array<TimeNode>`
@@ -75,8 +81,14 @@ Returns:
     ```
 
 Carry-edge & debit-freeze flow semantics:
-- Carry edges represent internal balance retention within an account (`capacity: Infinity` structurally; active carried fraud stock `carryFlow >= 0` during flow evaluation).
+- Carry edges represent internal balance retention within an account (`capacity: Infinity` structurally; carried fraud stock `>= 0` during simulation).
 - Under a debit-only freeze on `accountId` at `freezeMs`, outgoing transfer edges (`t >= freezeMs`) have `effectiveCapacity = 0`, while incoming transfer edges and carry edges remain open.
+
+Error / edge handling:
+- Invalid timestamps (`Number.isNaN(Date.parse(tx.timestamp))`) or non-positive/non-finite amounts throw a descriptive `Error` or are rejected explicitly by validation tests.
+
+Test expectations:
+- Excludes self-transfers and non-settled transactions; preserves multi-edge pairs (`from -> to` at different `t`) without collapsing; builds exact `transfer` and `carry` edges; handles empty `transactions` cleanly.
 
 ---
 
@@ -87,26 +99,42 @@ Module: `src/attribution.js`
 Function:
 `envelope(ledger, trailIds, accountId, atMs)`
 
-Behavior:
-- Accepts `ledger` as the full `R.ledger` map (`{ [accountId]: { opening, events } }`) and safely supports a single-account `{ opening, events }` object if provided directly.
-- Evaluates chronological events up to and including `atMs` (`e.t <= atMs`), using `trailIds` (when provided) to determine fraud-trail membership.
-- Treats `opening` funds as non-fraud-attributed (`legit`), accounting for negative opening balances and clamping attributable pools at `Math.max(balance, 0)`.
-- Evaluates five accounting/taint policies:
-  - `fraudFirst` (lower bound `min`): debits consume fraud funds first.
-  - `libr` (Lowest Intermediate Balance Rule, upper bound `max`): debits consume legitimate funds first; retained fraud drops only when `runningBalance < libr`, and later non-fraud credits never replenish prior fraud depletion.
-  - `fifo`: queue order (oldest credits spent first).
-  - `lifo`: stack order (newest credits spent first).
+Inputs:
+- `ledger`: Full `R.ledger` map (`{ [accountId]: { opening, events } }`), also safely accepting a direct single-account `{ opening, events }` object.
+- `trailIds`: `Set<string> | string[]` (overrides `e.fraud` when provided, allowing case-scoped evaluation).
+- `accountId`: `string`
+- `atMs`: `number` (epoch ms; inclusive cutoff `e.t <= atMs`).
+
+Behavior & Negative-Balance Handling:
+- Evaluates chronological events up to `e.t <= atMs` (preserving `ledgerFor` ordering: `t` ascending, credits before debits on equal `t`).
+- Opening balance is treated as **legitimate** (`legitPool = Math.max(0, opening)`, `fraudPool = 0`), never automatically fraud.
+- Tracks true signed `runningBalance` starting from `opening`. Retained fraud stock must never be negative.
+- **Deficit coverage rule:** When `opening < 0` or `runningBalance < 0`, incoming credits (`e.d > 0`) must cover any negative-balance deficit before attributable pools increase:
+  - `prevBal = runningBalance; runningBalance += e.amt`
+  - `added = Math.max(0, runningBalance) - Math.max(0, prevBal)`
+  - Attribute `added` (`<= e.amt`) to `fraudPool` (if `fraud`) or `legitPool` (if non-fraud), ensuring `0 <= fraudPool + legitPool <= Math.max(runningBalance, 0)`.
+- Evaluates five accounting/taint policies (clamping pools within `[0, Math.max(runningBalance, 0)]` after each event):
+  - `fraudFirst` (`min`): debits consume fraud funds first.
+  - `libr` (`max`, Lowest Intermediate Balance Rule): debits consume legitimate funds first; retained fraud drops only when `runningBalance < libr`, and later non-fraud credits never replenish prior fraud depletion.
+  - `fifo`: queue order (oldest credited lots spent first).
+  - `lifo`: stack order (newest credited lots spent first).
   - `proRata`: proportional deduction (`fraudPool / totalPool` at each debit).
-- Bounds for `fifo`, `lifo`, and `proRata` relative to `[min, max]` must be verified by unit tests rather than assumed.
+- Policy ordering bounds (`min <= {fifo, lifo, proRata} <= max`) must be verified by unit tests across scenarios rather than assumed.
 
 Returns:
 - `min`: `number` (`=== policies.fraudFirst`, `>= 0`)
 - `max`: `number` (`=== policies.libr`, `<= Math.max(balance, 0)`)
-- `balance`: `number` (running account balance at `atMs`)
+- `balance`: `number` (true signed running balance at `atMs`)
 - `bands`: `Array<{ t: number, balance: number, min: number, max: number }>` (event-by-event progression for `e.t <= atMs`)
 - `witnessMin`: `{ policy: 'fraudFirst', amount: number, steps: Array<{ t: number, txId: string, amt: number, d: 1 | -1, fraud: boolean, balance: number, value: number }> }`
 - `witnessMax`: `{ policy: 'libr', amount: number, steps: Array<{ t: number, txId: string, amt: number, d: 1 | -1, fraud: boolean, balance: number, value: number }> }`
 - `policies`: `{ fifo: number, lifo: number, proRata: number, libr: number, fraudFirst: number }`
+
+Error / edge handling:
+- Missing `accountId` in `ledger` or no events `<= atMs` returns zeroed fields (`min: 0, max: 0, balance: opening ?? 0, bands: []`, zeroed `policies`, empty `steps`).
+
+Test expectations:
+- Unit tests verify `min <= {fifo, lifo, proRata} <= max`, non-replenishment under `libr`, negative opening balances (e.g. `A26` and fraud-after-deficit cases), and exact `witnessMin`/`witnessMax` step conservation.
 
 ---
 
@@ -117,44 +145,96 @@ Module: `src/freeze.js`
 Function:
 `freezeAt(transactions, trailIds, frozen)`
 
+Inputs:
+- `transactions`: `Array<Transaction>` (excludes self-transfers and non-settled transactions)
+- `trailIds`: `Set<string> | string[]`
+- `frozen`: `Record<string, number>` mapping account ID to freeze time in epoch milliseconds (`number`).
+
 Behavior:
-- `frozen` maps account ID to freeze time in epoch milliseconds (`Record<string, number>`).
-- Applies debit-only freezes: a transaction is blocked if `tx.from` is in `frozen` and `t >= frozen[tx.from]`.
+- Applies debit-only freezes: an outgoing transaction `tx` is blocked iff `tx.from` is in `frozen` and `Date.parse(tx.timestamp) >= frozen[tx.from]`.
+- Incoming transfers to frozen accounts remain allowed.
 - No cascading blocked-volume calculation is performed in this version.
-- `inFlight` remains `0` unless an explicit channel settlement-lag model and required settlement information exist.
+- `inFlight` remains `0` unless an explicit channel settlement-lag model and required settlement metadata exist.
 
 Returns:
 - `saved`: `number` (gross directly intercepted outbound fraud-trail INR volume)
 - `inFlight`: `number` (`0` under instantaneous settlement)
 - `wronglyBlocked`: `number` (gross directly intercepted outbound non-trail INR volume)
 
-Note:
-`frozen` maps account ID to freeze time (epoch ms).
+Error / edge handling:
+- Empty `frozen` returns `{ saved: 0, inFlight: 0, wronglyBlocked: 0 }`. Invalid non-numeric freeze times throw or are rejected by validation.
+
+Test expectations:
+- Direct debit-only blocking at boundary `t === frozen[accountId]` (blocked) vs. `t < frozen[accountId]` (not blocked), incoming transfers unaffected, `inFlight === 0`.
 
 ---
 
 ## 4. Minimum Freeze Set
 
-Module: `src/freeze.js` (or `src/mincut.js`)
+Module: `src/freeze.js`
 
 Function:
 `minFreezeSet(transactions, trailIds, nowMs)`
 
-Behavior:
-- Uses simulated investigation time `nowMs` (epoch ms), never wall-clock time.
-- Pre-window fraud stock per account (`t < nowMs`):
-  `stock0(u) = max(0, sum(trailIn < nowMs) - sum(trailOut < nowMs))`.
-- Baseline pass (`S = empty`) for `t >= nowMs` establishes external/root fraud injections on each future trail edge `e = (u -> v, amt)`:
-  `inject(e) = max(0, amt - baseStock[u])`, then `baseStock[u] = max(0, baseStock[u] - amt)` and `baseStock[v] += amt`.
-- For any candidate freeze set `S` at `nowMs`:
-  - If `u` is in `S`: outbound edge `e` is blocked (`flow(e) = 0`) and `stock[u]` stays carried forward.
-  - If `u` is not in `S`: `flow(e) = min(amt, stock[u] + inject(e))`, `stock[u] = max(0, stock[u] + inject(e) - amt)`, and `stock[v] += flow(e)`.
-- Validity constraint: `S` is valid iff `flow(e) === 0` for every eligible future trail transfer (`t >= nowMs`).
-- Objective (Option B): Minimize `accounts.length` among valid freeze sets `S`; break ties by minimizing `wronglyBlocked` (non-trail outbound INR from `S` at `t >= nowMs`), then lexicographically by account ID.
+Inputs:
+- `transactions`: `Array<Transaction>` (normalized: settled only, no self-transfers, sorted by `t` asc then `tx.id` asc)
+- `trailIds`: `Set<string> | string[]`
+- `nowMs`: `number` (simulated investigation time in epoch ms, never wall-clock time).
+
+### A. Historical Stock Calculation (`t < nowMs`)
+Process historical timestamp buckets `B_t` (`t < nowMs`) chronologically starting from `stock[u] = 0` for all `u` (retained stock is never negative):
+1. Decompose `B_t` into Strongly Connected Components (SCCs) in topological order:
+   - **Trivial SCC (`|C| = 1`, acyclic):**
+     - `avail = stock[u] + externalIn_in_Bt[u]`.
+     - Outgoing trail edges deliver their amount to `e.to` (`externalIn` if `e.to ∈ B_t`, else `stock_after[e.to]`).
+     - `stock_after[u] = Math.max(0, avail - totalTrailOut(u))`.
+   - **Zero-funded simultaneous SCC (`|C| >= 2` with external supply $E_{\text{in}} = \sum_{u \in C} \text{ext}[u] = 0$):**
+     - Internal cycles never create money: `stock_after[u] = 0` for every `u ∈ C`.
+     - Historical exit transfers (`u ∈ C, v ∉ C`) are **not** treated as funded (`fundedExit[e] = 0`, delivering `0` fraud stock to `v` unless backed by prior stock or external supply).
+   - **Externally funded simultaneous SCC (`|C| >= 2` with $E_{\text{in}} > 0$):**
+     - Run the deterministic SCC allocation procedure below (sources `s ∈ C` with `ext[s] > 0` in ascending `accountId` order; edges `edges_C` sorted by `tx.id` asc; global `remCap[e] = e.amount`; per-source `usedEdges` set):
+       - **Internal circulating flow (`fundedInternal[e]` for `e.to ∈ C`):** decrements `amt` at `u` by `push = min(amt, remCap[e])` before propagating to `e.to`; circulating funds may traverse multiple internal edges without being counted multiple times as retained stock.
+       - **External exit flow (`fundedExit[e]` for `e.to ∉ C`):** decrements `amt` at `u` by `push` and delivers **only `fundedExit[e]`** to `e.to`.
+       - **Retained stock (`pool[u]` for `u ∈ C`):** only the unforwarded remainder `amt > 0` stopping at `u` adds to `pool[u]`; `stock_after[u] = pool[u]`.
+     - **Conservation invariant:**
+       $$\sum_{u \in C} \text{pool}[u] \;+\; \sum_{e \text{ exiting } C} \text{fundedExit}[e] \;=\; E_{\text{in}}$$
+- The resulting `stock0[u]` at `nowMs` (`>= 0`) is the fixed initial stock used for **every** candidate freeze set.
+
+### B. Definition of Unbacked Amount (`unbacked(e)`) & Independent Candidate Evaluation (`t >= nowMs`)
+- **What `unbacked(e)` represents:** The portion of an unblocked future trail transfer `e = (u -> v, amt)` **not** backed by tracked upstream/historical fraud stock (`actualStock[u]`) and **not** starved by an upstream freeze in `S` (`blockedSupply[u]`). It does **not** represent available fraud stock; unused transfer capacity is never treated as available fraud money.
+- **Independent candidate evaluation (no baseline funding values reused):**
+  For any candidate freeze set `S` at `nowMs`, initialize `actualStock[u] = stock0[u]` and `blockedSupply[u] = 0` for all `u`, then walk future timestamp buckets `B_t` (`t >= nowMs`) chronologically:
+  - **If `u ∈ S` (frozen):**
+    - Outgoing transfer `e` is blocked (`actualFlow(e) = 0`), incoming transfers to `u` remain allowed (`actualStock[u]` or `blockedSupply[u]` accumulates on carry edges).
+    - `blockedSupply[v] += amt` (downstream edge capacity starved by freezing `u`).
+  - **If `u ∉ S` (unfrozen) in an acyclic bucket / trivial SCC:**
+    - `actualFlow(e) = Math.min(amt, actualStock[u])`; if `actualFlow(e) > 0`, real unblocked fraud stock moved (`S` is **invalid**).
+    - `starved(e) = Math.min(amt - actualFlow(e), blockedSupply[u])` (consumed once: `blockedSupply[u] -= starved(e)`, `blockedSupply[v] += starved(e)` — preventing the same starved funds from being counted repeatedly across multiple transfers).
+    - `unbacked(e) = amt - actualFlow(e) - starved(e)`. If `unbacked(e) > 0`, `S` failed to block or starve an unbacked transfer (`S` is **invalid**).
+  - **Simultaneous SCC (`|C| >= 2`) inside future bucket `B_t`:**
+    - If `E_in(actualStock) === 0` and `E_in(blockedSupply) === 0` (zero-funded simultaneous cycle): internal cycle cannot self-fund; every unblocked edge inside `C` has `unbacked(e) = amt > 0` (`S` is **invalid** unless all outbound senders in `C` are in `S`).
+    - If a complex simultaneous SCC at `t >= nowMs` cannot be resolved unambiguously without relying on arbitrary `tx.id` tie-breaking (e.g. multiple external entries, internal branches, or unequal capacities where alternative valid orderings change which candidate sets pass), return an explicit **unsupported/ambiguous** result instead of guessing.
+- **Validity condition:** `S` is valid iff `actualFlow(e) === 0` and `unbacked(e) === 0` for all eligible future trail transfers (`t >= nowMs`).
+
+### C. Objective, Tie-Breaking & `cutValue`
+- **Objective:** Minimize `accounts.length` over all valid freeze sets `S`.
+- **Tie-breaking:** (1) minimum `accounts.length`, (2) lowest `wronglyBlocked` (non-trail outbound INR from `S` at `t >= nowMs`), (3) lexicographical `accounts` order.
+- **`cutValue` definition:** Total future trail INR prevented across `t >= nowMs`:
+  $$\text{cutValue} = \sum_{e \in E_{\text{future}}} (e.\text{amount} - \text{actualFlow}(e))$$
+  *(Note: For every valid freeze set `S`, `actualFlow(e) === 0` everywhere, so `cutValue` intentionally equals the total future trail volume for all valid sets and is **not** used to rank valid sets against one another.)*
 
 Returns:
-- `accounts`: `string[]` (sorted account IDs to freeze at `nowMs`)
-- `cutValue`: `number` (total future fraud-trail INR intercepted at `t >= nowMs`, i.e. `sum(amt(e) - flow(e))`)
+```ts
+{
+  accounts: string[],    // sorted account IDs to freeze at nowMs ([] if unsupported)
+  cutValue: number,      // total future trail INR intercepted (0 if unsupported)
+  unsupported: boolean,  // true when an ambiguous simultaneous SCC prevents reliable resolution
+  reason: string | null  // explanation when unsupported === true
+}
+```
+
+Test expectations:
+- Conservation check `sum(pool) + sum(fundedExit) === E_in` on historical and future SCCs; zero-funded historical SCC (`A->B 100, B->A 60` => `stock0 = 0`); multi-entry/branching SCC; cascade without double-counting `blockedSupply`; `unbacked` detection (`A->B 100, B->C 150` => `{A}` invalid, `{A, B}` valid); ambiguous SCC returning `unsupported: true`.
 
 ---
 
@@ -164,33 +244,36 @@ Module: `src/bankStore.js`
 
 Object: `bankStore`
 - Initializes state from a deep clone of `src/data/data.json` (treating missing `tx.status` as `'settled'`).
-- Supports an injectable clock for deterministic timestamps and `reset()` for test isolation.
+- Supports an injectable clock (`() => number`) for deterministic timestamps and `reset(initialState?)` for test isolation.
 
 Function:
 `bankStore.getState()`
 
 Returns:
-- `accounts`: `Array<Account>`
-- `transactions`: `Array<Transaction>` (settled transactions only)
+- Defensive snapshot `{ accounts: Array<Account>, transactions: Array<Transaction> }` (`transactions` contains settled transactions only; mutating the returned snapshot does not alter internal store state).
 
 Function:
 `bankStore.submitTransfer({ from, to, amount, channel })`
 
 Behavior:
-- Validates sender/receiver existence, `from !== to`, finite `amount > 0`, valid `channel`, sender `status !== 'frozen'`, and `fromAccount.balance >= amount`.
-- Accepted transfers: assigned collision-safe sequential `id`, strictly monotonic ISO-8601 UTC `timestamp` (`Math.max(clockMs, lastTxMs + 1)`), and `status: 'settled'`; updates `accounts` balances and `lastActiveDate`, appends `tx` to `state.transactions`, and notifies subscribers.
-- Rejected transfers: do not mutate `accounts` or append to `state.transactions`.
-
-Returns:
-- `ok`: `boolean`
-- `tx`: `Transaction | null` (`null` when `ok === false`)
-- `reason`: `string | null` (`null` when `ok === true`)
+- Validates sender/receiver existence, `from !== to`, finite `amount > 0`, valid `channel` (`'UPI' | 'NEFT' | 'IMPS' | 'RTGS'`), sender `status !== 'frozen'`, and `fromAccount.balance >= amount`.
+- Accepted transfers: assigned collision-safe sequential `id` (e.g. `T131`, `T132`, ...), strictly monotonic ISO-8601 UTC `timestamp` (`Math.max(clockMs, lastTxMs + 1)`), and `status: 'settled'`; updates `accounts` balances and `lastActiveDate`, appends `tx` to `state.transactions`, notifies subscribers, and returns `{ ok: true, tx, reason: null }`.
+- Rejected transfers: do **not** mutate `accounts` or append to `state.transactions`, and return `{ ok: false, tx: null, reason }`.
 
 Function:
 `bankStore.subscribe(fn)`
 
-Behaviour:
-Notifies `fn(state)` on every state change and returns an `unsubscribe()` function.
+Behavior:
+- Notifies `fn(bankStore.getState())` on every accepted state change and `reset()`, returning an `unsubscribe()` function.
+
+Function:
+`bankStore.reset(initialState?)`
+
+Behavior:
+- Restores deep-cloned `src/data/data.json` (or `initialState`), resets ID sequence and clock state, and notifies subscribers.
+
+Test expectations:
+- Snapshot isolation (`getState()` mutation safety), monotonic timestamps under fixed clock, collision-safe IDs, rejected transfer non-mutation, `subscribe`/`unsubscribe`, `reset()`.
 
 ---
 
@@ -200,13 +283,16 @@ File:
 `src/data/scores.json`
 
 Requirement:
-Stores one anomaly score between `0` and `1` per account ID as a flat JSON map:
-```json
-{
-  "A01": 0.92,
-  "A02": 0.87
-}
-```
+- Stores one anomaly score between `0` and `1` per account ID as a flat JSON map:
+  ```json
+  {
+    "A01": 0.92,
+    "A02": 0.87
+  }
+  ```
+
+Test expectations:
+- Valid JSON, every score is a finite number in `[0, 1]`, keys match account IDs.
 
 ---
 
@@ -217,16 +303,27 @@ Module: `src/gym.js`
 Function:
 `runGym(scenario)`
 
-Input:
-- `scenario`: `{ id?: string, name?: string, accounts: Array<Account>, transactions: Array<Transaction>, scores?: Record<string, number>, expectedAccounts?: string[], expectedTrailIds?: string[] }`
+Inputs:
+- `scenario`: `{ id?: string, name?: string, accounts: Array<Account>, transactions: Array<Transaction>, scores?: Record<string, number>, threshold?: number, expectedAccounts?: string[], expectedTrailIds?: string[] }`
 
 Behavior:
-- Evaluates `scenario` against existing `detect()` rules (without altering production detection rules) and ML scores.
+- Evaluates `scenario` against unmodified production `detect()` rules (`src/detect.js`) and ML scores (`scenario.scores ?? defaultScores` from `src/data/scores.json`, using `threshold = scenario.threshold ?? 0.5`).
+- `hit` calculation:
+  - When `expectedAccounts` (non-empty) and/or `expectedTrailIds` (non-empty) are provided:
+    - `detectedByRules.hit`: `true` iff all `expectedAccounts` are in `detectedByRules.flaggedAccounts` and (if `expectedTrailIds` given) all `expectedTrailIds` are in `detectedByRules.trailIds`.
+    - `detectedByModel.hit`: `true` iff `expectedAccounts` (or endpoints of `expectedTrailIds` if `expectedAccounts` omitted) are all in `detectedByModel.flaggedAccounts`.
+  - When neither expected list is provided: `hit = flaggedAccounts.length > 0`.
 
 Returns:
 - `detectedByRules`: `{ flaggedAccounts: string[], trailIds: string[], flagCount: number, hit: boolean }`
 - `detectedByModel`: `{ flaggedAccounts: string[], scores: Record<string, number>, hit: boolean }`
 - `notes`: `string[]`
+
+Error / edge handling:
+- Missing/invalid `accounts` or `transactions` throws an explicit `Error`; empty transaction lists return empty flags/scores with `hit: false` and diagnostic `notes`.
+
+Test expectations:
+- Verifies production `detect()` output parity, threshold filtering (`score >= threshold`), `hit` accuracy with and without ground-truth expectations, and deterministic `notes`.
 
 ---
 
