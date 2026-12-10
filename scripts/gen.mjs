@@ -37,7 +37,7 @@ T('A12','A11',600000,at(0,14,0),'RTGS');T('A11','A13',595000,at(0,14,9),'RTGS');
 T('A21','A07',80000,at(0,12,40),'NEFT');T('A07','A19',60000,at(0,12,50),'IMPS');   // 60k payment keeps A07's derived opening balance >= 0 (stored balance is only 260k)
 T('A08','A27',1800,at(0,10,50),'UPI');T('A08','A28',2200,at(0,11,20),'UPI');T('A08','A27',3400,at(0,12,10),'UPI');
 T('A10','A19',130000,at(0,11,50),'NEFT');T('A20','A10',100000,at(0,12,30),'NEFT');
-tx.sort((a,b)=>a.timestamp<b.timestamp?-1:1).forEach((x,i)=>x.id='T'+String(i+1).padStart(3,'0'));
+tx.sort((a,b)=>a.timestamp<b.timestamp?-1:a.timestamp>b.timestamp?1:(a.id||'')<(b.id||'')?-1:(a.id||'')>(b.id||'')?1:0).forEach((x,i)=>x.id='T'+String(i+1).padStart(3,'0'));
 const accounts=names.map((name,i)=>{const n=i+1,a=id(n),mine=tx.filter(x=>x.from===a||x.to===a);
   const last=mine.length?mine[mine.length-1].timestamp.slice(0,10):'2026-01-01';
   return{id:a,name,branch:pick(['Mysuru Main','Bantwal','Mangaluru Central','Hosanagara','Shivamogga']),

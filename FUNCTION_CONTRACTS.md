@@ -76,11 +76,10 @@ Notifies on every change.
 ## 6. ML Anomaly Scores
 
 File:
-scores.json
+src/data/scores.json
 
 Requirement:
-Stores one anomaly score between 0 and 1
-per account ID.
+Stores one anomaly score between 0 and 1 per account ID, plus a top-level `_note` string (`"ML score as of initial data (synthetic data)"`).
 
 ## 7. Fraud Gym
 
@@ -91,6 +90,14 @@ Returns:
 - detectedByRules
 - detectedByModel
 - notes
+
+## 8. Counterfactuals
+
+Function:
+counterfactuals(alert, dataset)
+
+Returns:
+Array of `{ alertId, change, stillFires, explanation }`.
 
 ---
 
