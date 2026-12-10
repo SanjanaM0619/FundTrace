@@ -159,7 +159,7 @@ function generateScaled({ seed = 1, size = 500, fraudRate = 0.06 }) {
         ? pick(['Utilities Board', 'Metro Mart', 'City Rentals', 'Prime Merchants']) + ` ${idx - empCount + 1}`
         : `${pick(FIRST_NAMES)} ${pick(LAST_NAMES)}`,
     branch: pick(BRANCHES),
-    declaredMonthlyIncome: idx < empCount ? ri(20, 50) * 100000 : idx < empCount + sinkCount ? ri(3, 8) * 100000 : ri(6, 25) * 10000,
+    declaredMonthlyIncome: idx < empCount ? ri(30, 60) * 100000 : idx < empCount + sinkCount ? ri(15, 40) * 100000 : ri(8, 25) * 10000,
     openingBalance: idx < empCount ? ri(50, 120) * 100000 : ri(50, 450) * 1000,
     lastActiveDate: null,
     status: 'active',
@@ -180,7 +180,9 @@ function generateScaled({ seed = 1, size = 500, fraudRate = 0.06 }) {
   normalPool.forEach((p, i) => {
     const inc = meta[p].declaredMonthlyIncome;
     const emp = pick(employers);
-    const salary = Math.min(Math.round(inc * (0.45 + r() * 0.4)), 140000);
+    let salary = Math.min(Math.round(inc * (0.45 + r() * 0.4)), 140000);
+    // Avoid landing routine payroll inside the [40k, 50k) structuring band
+    if (salary >= 40000 && salary < 50000) salary = salary < 45000 ? 38000 : 52000;
     T(emp, p, salary, at(-ri(16, 22), ri(9, 12), ri(0, 59)), 'NEFT');
     T(p, pick(rentSinks), Math.min(Math.round(salary * (0.18 + r() * 0.14)), 35000), at(-ri(10, 15), ri(9, 18), ri(0, 59)), 'IMPS');
 
