@@ -1,4 +1,4 @@
-import { buildFeatures, FEATURE_COLUMNS } from '../scripts/features.mjs';
+import { buildFeatures, FEATURE_COLUMNS } from './features.js';
 
 function avgPathLength(n) {
   if (n > 2) return 2 * (Math.log(n - 1) + 0.5772156649) - (2 * (n - 1)) / n;
