@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { runGym } from '../src/gym.js';
 import { counterfactuals } from '../src/counterfactual.js';
+import { detect } from '../src/detect.js';
 
 test('Stubs: scores.json has one [0,1] score per baseline account plus _note', () => {
   const data = JSON.parse(fs.readFileSync(new URL('../src/data/data.json', import.meta.url)));
@@ -22,7 +23,9 @@ test('Stubs: runGym returns agreed { detectedByRules, detectedByModel, notes } s
 });
 
 test('Stubs: counterfactuals returns agreed list shape', () => {
-  const list = counterfactuals({ id: 0 });
+  const data = JSON.parse(fs.readFileSync(new URL('../src/data/data.json', import.meta.url)));
+  const R = detect(data);
+  const list = counterfactuals(R.flags[0], data);
   assert.ok(Array.isArray(list) && list.length > 0);
   for (const item of list) {
     assert.ok('alertId' in item);
