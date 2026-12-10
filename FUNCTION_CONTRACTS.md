@@ -182,22 +182,30 @@ Inputs:
 - `nowMs`: `number` (simulated investigation time in epoch ms, never wall-clock time).
 
 ### A. Historical Stock Calculation (`t < nowMs`)
-Process historical timestamp buckets `B_t` (`t < nowMs`) chronologically starting from `stock[u] = 0` for all `u` (retained stock is never negative):
+Process historical timestamp buckets `B_t` (`t < nowMs`) chronologically starting from `stock_in[u] = 0` for all `u` (or scenario-supplied `initialStock[u] ?? 0` when testing pre-seeded historical balances; retained stock is never negative):
 1. Decompose `B_t` into Strongly Connected Components (SCCs) in topological order:
    - **Trivial SCC (`|C| = 1`, acyclic):**
-     - `avail = stock[u] + externalIn_in_Bt[u]`.
-     - Outgoing trail edges deliver their amount to `e.to` (`externalIn` if `e.to ∈ B_t`, else `stock_after[e.to]`).
-     - `stock_after[u] = Math.max(0, avail - totalTrailOut(u))`.
-   - **Zero-funded simultaneous SCC (`|C| >= 2` with external supply $E_{\text{in}} = \sum_{u \in C} \text{ext}[u] = 0$):**
+     - Available supply at `u`: `avail = stock_in[u] + externalIn[u]`.
+     - Process outgoing trail edges from `u` in deterministic `tx.id` ascending order:
+       - `funded(e) = Math.min(e.amount, avail)`
+       - `avail -= funded(e)`
+       - Deliver **only `funded(e)`** to `e.to` (`externalIn` if `e.to ∈ B_t`, else `stock_after[e.to]`). Unfunded amounts (`e.amount - funded(e)`) must never become downstream fraud stock.
+     - `stock_after[u] = avail` (`>= 0`).
+     - Conservation: `stock_after[u] + sum(funded(e)) === stock_in[u] + externalIn[u]`.
+   - **Simultaneous SCC (`|C| >= 2`) — Total Supply Definition:**
+     - Define total supply entering `C` as the sum of previously retained stock and new external inflows in `B_t`:
+       $$E_{\text{in}} = \sum_{u \in C} (\text{stock}_{\text{in}}[u] + \text{externalIn}[u])$$
+   - **Zero-funded simultaneous SCC (`|C| >= 2` with $E_{\text{in}} = 0$):**
      - Internal cycles never create money: `stock_after[u] = 0` for every `u ∈ C`.
-     - Historical exit transfers (`u ∈ C, v ∉ C`) are **not** treated as funded (`fundedExit[e] = 0`, delivering `0` fraud stock to `v` unless backed by prior stock or external supply).
-   - **Externally funded simultaneous SCC (`|C| >= 2` with $E_{\text{in}} > 0$):**
-     - Run the deterministic SCC allocation procedure below (sources `s ∈ C` with `ext[s] > 0` in ascending `accountId` order; edges `edges_C` sorted by `tx.id` asc; global `remCap[e] = e.amount`; per-source `usedEdges` set):
+     - Historical exit transfers (`u ∈ C, v ∉ C`) are **not** treated as funded (`fundedExit[e] = 0`, delivering `0` fraud stock to `v`).
+   - **Externally or previously funded simultaneous SCC (`|C| >= 2` with $E_{\text{in}} > 0$):**
+     - A previously funded SCC (`stock_in[u] > 0`) is **not** treated as zero-funded even when `externalIn[u] === 0` in `B_t`.
+     - Run the deterministic SCC allocation procedure with node supplies `ext[u] = stock_in[u] + externalIn[u]` (sources `s ∈ C` with `ext[s] > 0` in ascending `accountId` order; edges `edges_C` sorted by `tx.id` asc; global `remCap[e] = e.amount`; per-source `usedEdges` set):
        - **Internal circulating flow (`fundedInternal[e]` for `e.to ∈ C`):** decrements `amt` at `u` by `push = min(amt, remCap[e])` before propagating to `e.to`; circulating funds may traverse multiple internal edges without being counted multiple times as retained stock.
        - **External exit flow (`fundedExit[e]` for `e.to ∉ C`):** decrements `amt` at `u` by `push` and delivers **only `fundedExit[e]`** to `e.to`.
        - **Retained stock (`pool[u]` for `u ∈ C`):** only the unforwarded remainder `amt > 0` stopping at `u` adds to `pool[u]`; `stock_after[u] = pool[u]`.
      - **Conservation invariant:**
-       $$\sum_{u \in C} \text{pool}[u] \;+\; \sum_{e \text{ exiting } C} \text{fundedExit}[e] \;=\; E_{\text{in}}$$
+       $$\sum_{u \in C} \text{pool}[u] \;+\; \sum_{e \text{ exiting } C} \text{fundedExit}[e] \;=\; E_{\text{in}} \;=\; \sum_{u \in C} (\text{stock}_{\text{in}}[u] + \text{externalIn}[u])$$
 - The resulting `stock0[u]` at `nowMs` (`>= 0`) is the fixed initial stock used for **every** candidate freeze set.
 
 ### B. Definition of Unbacked Amount (`unbacked(e)`) & Independent Candidate Evaluation (`t >= nowMs`)
@@ -234,7 +242,10 @@ Returns:
 ```
 
 Test expectations:
-- Conservation check `sum(pool) + sum(fundedExit) === E_in` on historical and future SCCs; zero-funded historical SCC (`A->B 100, B->A 60` => `stock0 = 0`); multi-entry/branching SCC; cascade without double-counting `blockedSupply`; `unbacked` detection (`A->B 100, B->C 150` => `{A}` invalid, `{A, B}` valid); ambiguous SCC returning `unsupported: true`.
+- Zero-stock account with an outgoing trail transfer (`A` has `stock = 0`, `A -> B = 100` => `B` receives `0` historical fraud stock).
+- Insufficient stock for multiple outgoing transfers (`A` has `stock = 50`, `T1: A -> B = 40`, `T2: A -> C = 30` => `B` receives `40`, `C` receives `10`, `A` ends with `0`).
+- Previously retained stock entering an SCC with zero new external inflow (`stock_in > 0`, `externalIn === 0` => `E_in > 0`, SCC is treated as funded by `stock_in`).
+- Conservation (`sum(pool) + sum(fundedExit) === E_in`) and no-self-funding on historical and future SCCs (including zero-funded `A->B 100, B->A 60` => `stock0 = 0`); multi-entry/branching SCC; cascade without double-counting `blockedSupply`; `unbacked` detection (`A->B 100, B->C 150` => `{A}` invalid, `{A, B}` valid); ambiguous SCC returning `unsupported: true`.
 
 ---
 
