@@ -338,6 +338,95 @@ Test expectations:
 
 ---
 
+## 8. F7 Inter-Bank Notice Engine
+
+Module: `src/interbank.js`
+
+Function:
+`buildInterbankNotices({ accounts, transactions, trailIds, holds, frozen, nowMs, caseId })`
+
+Inputs:
+- `accounts`: `Array<Account>` (required; existing fields `{ id, name, branch, balance, status }`, plus optional `{ bankId?, bankName? }` if supplied by an enriched dataset)
+- `transactions`: `Array<Transaction>` (required; normalized per general conventions: settled-only, `from !== to`, sorted by `t` asc then `tx.id` asc)
+- `trailIds`: `Set<string> | string[]` (required; normalized to `Set<string>`)
+- `holds` *(optional)*: `Array<HoldRow>` from `detect().holds` (`{ id, fraudLinked, hold, legit, mixed }`)
+- `frozen` *(optional)*: `Record<string, number>` mapping account ID to freeze time in epoch milliseconds (`number`)
+- `nowMs` *(optional)*: `number` (simulated investigation time in epoch ms; never wall-clock `Date.now()`)
+- `caseId` *(optional)*: `string | null` (e.g. `'CASE-01'` to scope notice IDs and metadata)
+
+Clarified Deterministic Rules:
+1. **Bank & recipient identity (no invented bank identities):**
+   - Existing `src/data/data.json` accounts have `branch` and no `bankId`/`bankName`. Notices must **never** fabricate bank names or IDs.
+   - Each notice records `accountId`, `accountName` (`account.name`), `branch` (`account.branch ?? null`), `bankId` (`account.bankId ?? null`), and `bankName` (`account.bankName ?? null`).
+2. **Hold calculation from `detect().holds`:**
+   - Look up `h = holdsById.get(accountId)` when `holds` is provided:
+     - If `h` exists and `h.mixed === true`: `mixed = true`, `reviewRequired = true`, `holdAmount = null` (never reports `0` as a precise hold).
+     - If `h` exists and `h.mixed === false`: `mixed = false`, `reviewRequired = false`, `holdAmount = Math.max(0, Math.min(h.hold ?? 0, account.balance))` (capped at `account.balance`).
+     - If `holds` is omitted or `accountId` is absent from `holds`: `mixed = false`, `reviewRequired = true`, `holdAmount = null` (does not invent separability/hold math outside `detect.js`).
+3. **Mutually exclusive `action` rules** (evaluated top-to-bottom; `isFrozen` is `true` iff `frozen && accountId in frozen && frozen[accountId] <= effectiveNowMs`, in which case `frozenAtMs = frozen[accountId]`, else `null`):
+   - `'ACCOUNT_LEVEL_REVIEW'`: `mixed === true || holdAmount === null`
+   - `'FREEZE_AND_HOLD'`: `mixed === false && holdAmount !== null && isFrozen && holdAmount > 0`
+   - `'HOLD_REQUEST'`: `mixed === false && holdAmount !== null && !isFrozen && holdAmount > 0`
+   - `'ALERT_ONLY'`: `mixed === false && holdAmount === 0` (no remaining balance to hold, whether frozen or not)
+4. **Deterministic calculations (`issuedAt`, `amount`, `totalExposure`, `noticeId`, `priority`):**
+   - **`issuedAt`:**
+     - If `nowMs` is provided: `effectiveNowMs = nowMs`, `issuedAt = new Date(nowMs).toISOString()`.
+     - Else if valid settled non-self transactions exist: `effectiveNowMs = max(Date.parse(tx.timestamp))`, `issuedAt = new Date(effectiveNowMs).toISOString()`.
+     - Else (`transactions` empty and `nowMs` omitted): `effectiveNowMs = null`, **`issuedAt = null`** (never `Date.now()`).
+   - **Per-account `amount`:** Sum of `tx.amount` over valid trail transactions (`trailSet.has(tx.id)`) with `tx.to === accountId` and `t <= effectiveNowMs`. Notices are generated only for accounts with `amount > 0` (missing account metadata in `accounts` throws `Error`).
+   - **`totalExposure`:** Exact sum of `notice.amount` across all generated `notices` (`0` when `notices` is empty).
+   - **`totalRecommendedHold`:** Exact sum of `notice.holdAmount` across notices with `notice.holdAmount !== null` (`0` when none).
+   - **`noticeId`:** Deterministic string `` `NTC-${caseId ?? 'ALL'}-${accountId}` ``.
+   - **`priority`** (`'high' | 'med' | 'low'`, evaluated top-to-bottom):
+     - `'high'`: `action === 'FREEZE_AND_HOLD' || amount >= 500000 || (reviewRequired && amount >= 200000)`
+     - `'med'`: `action === 'HOLD_REQUEST' || action === 'ACCOUNT_LEVEL_REVIEW' || amount >= 100000`
+     - `'low'`: all remaining notices (`'ALERT_ONLY'` with `amount < 100000`)
+   - **Sorting:** `priority` (`high` > `med` > `low`), then descending `amount`, then ascending `accountId`.
+
+Validation rules:
+- Throws a descriptive `Error` if `accounts` or `transactions` is not an array, if `trailIds` is not a `Set` or `Array`, if `nowMs` (when provided) is not finite, if any `frozen[id]` timestamp is not a finite number, or if a matching trail transaction references a destination `to` missing from `accounts`.
+- Every generated notice must satisfy: `amount > 0`, `txIds.length > 0`, `(mixed === true || holdAmount === null) => action === 'ACCOUNT_LEVEL_REVIEW'`, and `holdAmount !== null => 0 <= holdAmount <= account.balance`.
+- Empty `trailIds` or zero matching trail transactions returns `{ caseId: caseId ?? null, issuedAt, totalExposure: 0, totalRecommendedHold: 0, notices: [] }`.
+
+Returns:
+```ts
+{
+  caseId: string | null,
+  issuedAt: string | null,      // ISO-8601 UTC from simulated nowMs/latest tx, or null when empty & omitted
+  totalExposure: number,        // sum of notice trail amounts (INR)
+  totalRecommendedHold: number, // sum of non-null holdAmount values (INR)
+  notices: Array<{
+    noticeId: string,           // deterministic: `NTC-${caseId ?? 'ALL'}-${accountId}`
+    accountId: string,
+    accountName: string,
+    branch: string | null,
+    bankId: string | null,      // null unless supplied on account record
+    bankName: string | null,    // null unless supplied on account record
+    action: 'FREEZE_AND_HOLD' | 'HOLD_REQUEST' | 'ACCOUNT_LEVEL_REVIEW' | 'ALERT_ONLY',
+    priority: 'high' | 'med' | 'low',
+    amount: number,             // inbound fraud-trail INR into accountId
+    holdAmount: number | null,  // separable hold INR, or null if mixed/unavailable
+    mixed: boolean,
+    reviewRequired: boolean,
+    channels: string[],         // sorted unique channels on trail txs into accountId
+    txIds: string[],            // sorted trail tx IDs backing this notice
+    counterparties: string[],   // sorted unique sender account IDs
+    frozenAtMs: number | null,
+    issuedAt: string,
+    summary: string
+  }>
+}
+```
+
+Test expectations:
+- Deterministic output (`noticeId`, `issuedAt`, `priority`, notice ordering) from simulated `nowMs`, plus `issuedAt === null` when `transactions` is empty and `nowMs` is omitted.
+- Bank identity preservation (`bankId: null, bankName: null` unless explicitly present on `account`, using `branch` without inventing bank names).
+- Separable vs. mixed vs. missing-`holds` handling (`mixed: true` and missing `holds` yield `holdAmount: null`, `reviewRequired: true`, `action: 'ACCOUNT_LEVEL_REVIEW'`).
+- All four mutually exclusive `action` branches (`ACCOUNT_LEVEL_REVIEW`, `FREEZE_AND_HOLD`, `HOLD_REQUEST`, `ALERT_ONLY`) and balance cap (`0 <= holdAmount <= account.balance`).
+- Empty `trailIds` returns zeroed totals and `notices: []`; malformed `accounts`, `transactions`, `nowMs`, `frozen`, or unknown destination account throws `Error`.
+
+---
+
 Important:
 - All team members must follow the agreed function shapes.
 - Update this document whenever a function shape changes.
