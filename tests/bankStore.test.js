@@ -10,7 +10,7 @@ function createMemoryStorage() {
   };
 }
 
-describe('bankStore (F0 + BroadcastChannel + Inbox)', () => {
+describe('bankStore (Shared data.json + BroadcastChannel + Inter-Bank Inbox)', () => {
   let store;
 
   beforeEach(() => {
@@ -24,23 +24,23 @@ describe('bankStore (F0 + BroadcastChannel + Inbox)', () => {
   it('executes valid transfer, updates both accounts, appends ledger, and conserves total money', async () => {
     const before = store.getState();
     const initialTotal = before.totalSystemMoney;
-    const senderBefore = before.accounts.find((a) => a.accountId === 'ACC-1001').balance;
-    const receiverBefore = before.accounts.find((a) => a.accountId === 'ACC-1002').balance;
+    const senderBefore = before.accounts.find((a) => a.accountId === 'A01').balance;
+    const receiverBefore = before.accounts.find((a) => a.accountId === 'A02').balance;
 
     const result = store.submitTransfer({
-      from: 'ACC-1001',
-      to: 'ACC-1002',
+      from: 'A01',
+      to: 'A02',
       amount: 10000,
       channel: 'IMPS'
     });
 
     expect(result.ok).toBe(true);
-    expect(result.tx.txId).toBe('TX-0011');
+    expect(result.tx.txId).toBe('T131');
     expect(result.tx.amount).toBe(10000);
 
     const after = store.getState();
-    const senderAfter = after.accounts.find((a) => a.accountId === 'ACC-1001').balance;
-    const receiverAfter = after.accounts.find((a) => a.accountId === 'ACC-1002').balance;
+    const senderAfter = after.accounts.find((a) => a.accountId === 'A01').balance;
+    const receiverAfter = after.accounts.find((a) => a.accountId === 'A02').balance;
 
     expect(senderAfter).toBe(senderBefore - 10000);
     expect(receiverAfter).toBe(receiverBefore + 10000);
@@ -55,14 +55,14 @@ describe('bankStore (F0 + BroadcastChannel + Inbox)', () => {
     const initialTotal = store.getState().totalSystemMoney;
     const initialTxCount = store.getState().transactions.length;
 
-    expect(store.submitTransfer({ from: 'ACC-1001', to: 'ACC-1002', amount: 0, channel: 'UPI' }).ok).toBe(false);
-    expect(store.submitTransfer({ from: 'ACC-1001', to: 'ACC-1002', amount: -500, channel: 'UPI' }).ok).toBe(false);
-    expect(store.submitTransfer({ from: 'ACC-9999', to: 'ACC-1002', amount: 100, channel: 'UPI' }).ok).toBe(false);
-    expect(store.submitTransfer({ from: 'ACC-1001', to: 'ACC-9999', amount: 100, channel: 'UPI' }).ok).toBe(false);
-    expect(store.submitTransfer({ from: 'ACC-1001', to: 'ACC-1001', amount: 100, channel: 'UPI' }).ok).toBe(false);
-    expect(store.submitTransfer({ from: 'ACC-1001', to: 'ACC-1002', amount: 100, channel: 'WIRE' }).ok).toBe(false);
+    expect(store.submitTransfer({ from: 'A01', to: 'A02', amount: 0, channel: 'UPI' }).ok).toBe(false);
+    expect(store.submitTransfer({ from: 'A01', to: 'A02', amount: -500, channel: 'UPI' }).ok).toBe(false);
+    expect(store.submitTransfer({ from: 'A999', to: 'A02', amount: 100, channel: 'UPI' }).ok).toBe(false);
+    expect(store.submitTransfer({ from: 'A01', to: 'A999', amount: 100, channel: 'UPI' }).ok).toBe(false);
+    expect(store.submitTransfer({ from: 'A01', to: 'A01', amount: 100, channel: 'UPI' }).ok).toBe(false);
+    expect(store.submitTransfer({ from: 'A01', to: 'A02', amount: 100, channel: 'WIRE' }).ok).toBe(false);
     expect(
-      store.submitTransfer({ from: 'ACC-1001', to: 'ACC-1002', amount: 99999999, channel: 'RTGS' }).ok
+      store.submitTransfer({ from: 'A01', to: 'A02', amount: 99999999, channel: 'RTGS' }).ok
     ).toBe(false);
 
     const after = store.getState();
@@ -77,7 +77,7 @@ describe('bankStore (F0 + BroadcastChannel + Inbox)', () => {
     });
 
     const originalCount = store.getState().transactions.length;
-    store.submitTransfer({ from: 'ACC-1001', to: 'ACC-1002', amount: 5000, channel: 'UPI' });
+    store.submitTransfer({ from: 'A01', to: 'A02', amount: 5000, channel: 'UPI' });
     expect(notifications).toBeGreaterThan(0);
     expect(store.getState().transactions.length).toBe(originalCount + 1);
 
@@ -122,8 +122,8 @@ describe('bankStore (F0 + BroadcastChannel + Inbox)', () => {
       });
 
       const res = customerWindow.submitTransfer({
-        from: 'ACC-1001',
-        to: 'ACC-1002',
+        from: 'A01',
+        to: 'A02',
         amount: 12500,
         channel: 'NEFT'
       });
@@ -139,17 +139,20 @@ describe('bankStore (F0 + BroadcastChannel + Inbox)', () => {
     }
   });
 
-  it('records Bank Inbox responses (Acknowledge, Request Info, Simulated Hold)', async () => {
+  it('records Bank Inbox responses (Acknowledge, Request Info, Simulated Hold) on real notices', async () => {
+    const firstNotice = store.getState().notices[0];
+    expect(firstNotice).toBeTruthy();
+
     const updated = store.respondToNotice({
-      noticeId: 'NTC-1001',
+      noticeId: firstNotice.noticeId,
       action: 'SIMULATED_HOLD',
-      actingBank: 'Meridian Simulated Bank',
-      note: 'Hold placed on contested balance'
+      actingBank: firstNotice.branch || 'Hosanagara',
+      note: 'Hold placed via integration workflow'
     });
 
     expect(updated.status).toBe('SIMULATED_HOLD');
     expect(updated.responses.length).toBe(1);
-    const acc = store.getState().accounts.find((a) => a.accountId === 'ACC-1002');
+    const acc = store.getState().accounts.find((a) => a.accountId === firstNotice.accountId);
     expect(acc.status).toBe('SIMULATED_HOLD');
 
     await store.flushAuditQueue();

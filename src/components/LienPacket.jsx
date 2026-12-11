@@ -38,7 +38,8 @@ export default function LienPacket({ notices, selectedNoticeId, onSelectNoticeId
         >
           {notices.map((n) => (
             <option key={n.noticeId} value={n.noticeId}>
-              {n.noticeId} • {n.caseId} ({n.fromBank} → {n.toBank})
+              {n.noticeId} • {n.caseId || 'ALL'} (
+              {n.fromBank ? `${n.fromBank} → ${n.toBank ?? n.bankName ?? 'Target'}` : n.bankName || n.accountId})
             </option>
           ))}
         </select>
@@ -83,16 +84,21 @@ export default function LienPacket({ notices, selectedNoticeId, onSelectNoticeId
               <div className="font-semibold text-white">{packet.noticeStatus}</div>
             </div>
             <div className="rounded-xl bg-slate-950/70 p-3 border border-slate-800">
-              <div className="text-slate-400">Sending → Receiving</div>
+              <div className="text-slate-400">Institution</div>
               <div className="font-semibold text-white">
-                {packet.sendingBank} → {packet.receivingBank}
+                {packet.sendingBank
+                  ? `${packet.sendingBank} → ${packet.receivingBank ?? 'Target'}`
+                  : packet.receivingBank || packet.branch || 'N/A'}
               </div>
             </div>
             <div className="rounded-xl bg-slate-950/70 p-3 border border-slate-800">
-              <div className="text-slate-400">Sent / Provable / Contested</div>
+              <div className="text-slate-400">
+                {packet.provableAmount !== null ? 'Sent / Provable / Contested' : 'Exposure / Hold'}
+              </div>
               <div className="font-mono text-white">
-                {formatCurrency(packet.amountSent)} / {formatCurrency(packet.provableAmount)} /{' '}
-                {formatCurrency(packet.contestedAmount)}
+                {packet.provableAmount !== null
+                  ? `${formatCurrency(packet.amountSent)} / ${formatCurrency(packet.provableAmount)} / ${formatCurrency(packet.contestedAmount ?? 0)}`
+                  : `${formatCurrency(packet.amountSent)} / ${packet.holdAmount !== null ? formatCurrency(packet.holdAmount) : 'Review Required'}`}
               </div>
             </div>
             <div className="rounded-xl bg-slate-950/70 p-3 border border-slate-800">

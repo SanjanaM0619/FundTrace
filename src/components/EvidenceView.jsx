@@ -14,7 +14,11 @@ import {
   SkipForward
 } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { getAttributionEnvelope, getMinimumFreezeSet } from '../integration/attributionAdapter.js';
+import {
+  getAttributionEnvelope,
+  getMinimumFreezeSet,
+  runFreezeSimulation
+} from '../integration/attributionAdapter.js';
 import { formatCurrency, maskAccountId } from '../utils/typology.js';
 import { buildTrailSteps, getNextReplayStep } from '../utils/trailReplay.js';
 import { MaskedAccountTag, TypologyBadge, useAccountInspect } from './TypologyBadge.jsx';
@@ -25,6 +29,7 @@ export default function EvidenceView({ finding, accounts, transactions, onRecord
   const [selectedReasonIdx, setSelectedReasonIdx] = useState(null);
   const [selectedWitnessMode, setSelectedWitnessMode] = useState(null);
   const [detailTab, setDetailTab] = useState('facts'); // 'facts' | 'models' | 'uncertainty'
+  const [simulateCutFreeze, setSimulateCutFreeze] = useState(true);
 
   // Pause & Replay state
   const [trailScope, setTrailScope] = useState('case'); // 'case' | 'ledger'
@@ -33,16 +38,51 @@ export default function EvidenceView({ finding, accounts, transactions, onRecord
   const [playbackSpeedMs, setPlaybackSpeedMs] = useState(1100);
 
   const envelope = useMemo(
-    () => (finding ? getAttributionEnvelope(finding.caseId, accounts, transactions, finding) : null),
+    () =>
+      finding
+        ? getAttributionEnvelope(finding.caseId, accounts, transactions, finding, {
+            ledger: finding.ledger,
+            trailIds: finding.globalTrailIds ?? finding.evidenceTxIds
+          })
+        : null,
     [finding, accounts, transactions]
   );
 
   const minFreezeSet = useMemo(
-    () => (finding ? getMinimumFreezeSet(finding.caseId, accounts, transactions, finding) : null),
+    () =>
+      finding
+        ? getMinimumFreezeSet(finding.caseId, accounts, transactions, finding, {
+            trailIds: finding.trailIds ?? finding.evidenceTxIds
+          })
+        : null,
     [finding, accounts, transactions]
   );
 
-  const txMap = useMemo(() => new Map(transactions.map((t) => [t.txId, t])), [transactions]);
+  const freezeSim = useMemo(() => {
+    if (!finding) return null;
+    const trailIds = finding.trailIds ?? finding.evidenceTxIds ?? [];
+    const matchingTimes = transactions
+      .filter((t) => (trailIds instanceof Set ? trailIds.has(t.id ?? t.txId) : trailIds.includes(t.id ?? t.txId)))
+      .map((t) => Date.parse(t.timestamp))
+      .filter((ms) => Number.isFinite(ms));
+    const cutStartMs = matchingTimes.length > 0 ? Math.min(...matchingTimes) : Date.now();
+
+    const frozenMap = {};
+    if (simulateCutFreeze && minFreezeSet?.accounts?.length) {
+      for (const accId of minFreezeSet.accounts) {
+        frozenMap[accId] = cutStartMs;
+      }
+    }
+    for (const acc of accounts) {
+      const id = acc.accountId ?? acc.id;
+      if (acc.status === 'SIMULATED_HOLD' || acc.status === 'frozen') {
+        frozenMap[id] = frozenMap[id] ?? cutStartMs;
+      }
+    }
+    return runFreezeSimulation({ transactions, trailIds, frozen: frozenMap });
+  }, [finding, accounts, transactions, minFreezeSet, simulateCutFreeze]);
+
+  const txMap = useMemo(() => new Map(transactions.map((t) => [t.id ?? t.txId, t])), [transactions]);
 
   const trailSteps = useMemo(
     () =>
@@ -59,14 +99,23 @@ export default function EvidenceView({ finding, accounts, transactions, onRecord
     [finding, txMap]
   );
 
+  const extractWitnessIds = (w) => {
+    if (Array.isArray(w)) return w;
+    if (w && Array.isArray(w.steps)) return w.steps.map((s) => s.id ?? s.txId).filter(Boolean);
+    return [];
+  };
+
+  const witnessMinIds = useMemo(() => extractWitnessIds(envelope?.witnessMin), [envelope]);
+  const witnessMaxIds = useMemo(() => extractWitnessIds(envelope?.witnessMax), [envelope]);
+
   const witnessMinTxs = useMemo(
-    () => (envelope?.witnessMin || []).map((id) => txMap.get(id)).filter(Boolean),
-    [envelope, txMap]
+    () => witnessMinIds.map((id) => txMap.get(id)).filter(Boolean),
+    [witnessMinIds, txMap]
   );
 
   const witnessMaxTxs = useMemo(
-    () => (envelope?.witnessMax || []).map((id) => txMap.get(id)).filter(Boolean),
-    [envelope, txMap]
+    () => witnessMaxIds.map((id) => txMap.get(id)).filter(Boolean),
+    [witnessMaxIds, txMap]
   );
 
   const highlightedTxIds = useMemo(() => {
@@ -75,10 +124,10 @@ export default function EvidenceView({ finding, accounts, transactions, onRecord
       const detail = finding.reasonDetails?.[selectedReasonIdx];
       return new Set(detail?.observedTxIds || finding.evidenceTxIds || []);
     }
-    if (selectedWitnessMode === 'min') return new Set(envelope?.witnessMin || []);
-    if (selectedWitnessMode === 'max') return new Set(envelope?.witnessMax || []);
+    if (selectedWitnessMode === 'min') return new Set(witnessMinIds);
+    if (selectedWitnessMode === 'max') return new Set(witnessMaxIds);
     return new Set();
-  }, [finding, selectedReasonIdx, selectedWitnessMode, envelope]);
+  }, [finding, selectedReasonIdx, selectedWitnessMode, witnessMinIds, witnessMaxIds]);
 
   // Reset selections when case or scope changes
   useEffect(() => {
@@ -561,9 +610,40 @@ export default function EvidenceView({ finding, accounts, transactions, onRecord
               <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs">
                 <span className="text-slate-400">Freeze Set</span>
                 <span className="font-mono text-amber-300">
-                  {(minFreezeSet?.accounts || []).map(maskAccountId).join(', ') || 'N/A'}
+                  {minFreezeSet?.unsupported
+                    ? `Unsupported (${minFreezeSet.reason || 'Ambiguous SCC'})`
+                    : (minFreezeSet?.accounts || []).map(maskAccountId).join(', ') || 'N/A'}
                 </span>
               </div>
+
+              {freezeSim && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400">Freeze Simulator (freezeAt)</span>
+                    <button
+                      type="button"
+                      onClick={() => setSimulateCutFreeze((v) => !v)}
+                      className="text-[11px] font-medium text-cyan-300 hover:underline"
+                    >
+                      {simulateCutFreeze ? 'Cut Preview: ON' : 'Holds Only'}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 font-mono text-[11px]">
+                    <div>
+                      <span className="text-slate-500">Saved: </span>
+                      <span className="text-emerald-300">{formatCurrency(freezeSim.saved)}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">In-Flight: </span>
+                      <span className="text-slate-200">{formatCurrency(freezeSim.inFlight)}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Blocked: </span>
+                      <span className="text-rose-300">{formatCurrency(freezeSim.wronglyBlocked)}</span>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-2">
                 <button

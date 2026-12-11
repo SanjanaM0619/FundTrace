@@ -1,15 +1,17 @@
-import defaultFindings from '../../sample_data/detection_results.json';
 import defaultScores from '../../sample_data/scores.json';
+import { CONFIG as ENGINE_CONFIG, detect, groupCases } from '../detect.js';
+import { buildTimeGraph } from '../timegraph.js';
+import { toBackendAccounts, toBackendTransactions } from './attributionAdapter.js';
 
 /**
- * Default detection threshold CONFIG exposed to S3 Threshold Sliders.
- * At final integration, Person 1's CONFIG object is bound through this adapter.
+ * Default detection threshold CONFIG bound to Person 1's detect.js CONFIG
+ * and threshold controls.
  */
 export const DEFAULT_DETECTION_CONFIG = {
   structuringAmountMax: 50000,
-  passThroughRatioMin: 0.75,
-  hopSpeedMaxMinutes: 15,
-  dormantSpikeMinAmount: 50000,
+  passThroughRatioMin: 0.9,
+  hopSpeedMaxMinutes: ENGINE_CONFIG.HOP_FAST_MIN ?? 60,
+  dormantSpikeMinAmount: 200000,
   kycMismatchMinAmount: 40000,
   cycleLoopSensitivity: 0.7
 };
@@ -18,8 +20,7 @@ let injectedEngine = null;
 let injectedScoreProvider = null;
 
 /**
- * Allows final integration to inject Person 1's real detection engine:
- * fn(accounts, transactions, config) => Array<DetectionFinding>
+ * Registers the external detection engine. Defaults to Person 1's real detect() + groupCases().
  */
 export function registerDetectionEngine(fn) {
   injectedEngine = typeof fn === 'function' ? fn : null;
@@ -34,181 +35,139 @@ export function registerScoreProvider(fn) {
 }
 
 /**
- * Runs detection integration against supplied mock outputs (or injected engine).
- * Does NOT implement fraud detection algorithms itself; in standalone mode it
- * maps pre-supplied Person 1/3 mock outputs and applies CONFIG sensitivity filters
- * plus simulated post-load transfer event notifications for live UI reactivity.
+ * Built-in adapter wrapping Person 1's real src/detect.js (detect + groupCases)
+ * and src/timegraph.js (buildTimeGraph) without modifying detection logic.
+ */
+export function runBackendDetectionEngine(accounts = [], transactions = [], config = DEFAULT_DETECTION_CONFIG) {
+  const backendAccounts = toBackendAccounts(accounts).map((acc) => ({
+    ...acc,
+    declaredMonthlyIncome: acc.declaredMonthlyIncome ?? 100000,
+    lastActiveDate: acc.lastActiveDate ?? '2026-01-01',
+    status: acc.status === 'SIMULATED_HOLD' ? 'frozen' : (acc.status ?? 'active')
+  }));
+  const backendTxs = toBackendTransactions(transactions);
+
+  if (backendAccounts.length === 0 || backendTxs.length === 0) {
+    return [];
+  }
+
+  const R = detect({ accounts: backendAccounts, transactions: backendTxs });
+  const effectiveCfg = {
+    ...ENGINE_CONFIG,
+    HOP_FAST_MIN: config?.hopSpeedMaxMinutes ?? ENGINE_CONFIG.HOP_FAST_MIN
+  };
+  const cases = groupCases(R, effectiveCfg);
+  const timeGraph = buildTimeGraph(backendTxs, R.trailIds);
+  const transferEdges = timeGraph.edges.filter((e) => e.kind === 'transfer');
+
+  const flagById = new Map(R.flags.map((f) => [f.id, f]));
+  const txById = new Map(R.tx.map((t) => [t.id, t]));
+
+  return cases.map((c) => {
+    const allFlags = c.allFlagIds.map((fid) => flagById.get(fid)).filter(Boolean);
+    const primaryAccountId = c.flags[0]?.accounts[0] || c.accounts[0];
+    const caseAccountSet = new Set(c.accounts);
+
+    // Include trail transfer edges and intra-case edges for graph visualization
+    const caseEdges = transferEdges
+      .filter((e) => c.txIds.includes(e.txId) || (caseAccountSet.has(e.from) && caseAccountSet.has(e.to) && e.fraud))
+      .map((e) => ({
+        id: e.id,
+        source: e.from,
+        target: e.to,
+        txId: e.txId,
+        amount: e.amount,
+        channel: e.channel,
+        timestamp: txById.get(e.txId)?.timestamp || new Date(e.t).toISOString()
+      }));
+
+    const evidenceTxIds = [...new Set([...c.txIds, ...caseEdges.map((e) => e.txId)])];
+    const lastHopTs = evidenceTxIds
+      .map((id) => txById.get(id)?.timestamp)
+      .filter(Boolean)
+      .sort()
+      .at(-1);
+
+    const ruleRisk = Number(Math.min(1, c.score / 100).toFixed(2));
+    const reasons = [...new Set(allFlags.map((f) => f.rule))];
+
+    return {
+      caseId: c.id,
+      accountId: primaryAccountId,
+      ruleRisk,
+      status: 'OPEN',
+      detectedAt: lastHopTs || new Date().toISOString(),
+      lastHopTimestamp: lastHopTs || new Date().toISOString(),
+      reasons,
+      reasonDetails: allFlags.map((f) => ({
+        ruleId: f.rule,
+        label: f.rule,
+        severity: f.w >= 35 ? 'HIGH' : f.w >= 25 ? 'MEDIUM' : 'LOW',
+        detail: f.why,
+        observedTxIds: f.txIds || []
+      })),
+      evidenceTxIds,
+      relatedAccountIds: c.accounts,
+      graphEdges: caseEdges,
+      // Real backend references for attribution/freeze/interbank adapters
+      trailIds: new Set(evidenceTxIds),
+      globalTrailIds: R.trailIds,
+      ledger: R.ledger,
+      holds: R.holds,
+      modelOutputs: {
+        ruleEngineScore: ruleRisk,
+        mlAnomalyScore: null,
+        note: 'Rule score supplied by src/detect.js; ML score mocked until Person 3 integration.'
+      },
+      assumptions: [
+        `MIXED_INTERLEAVE_LIMIT = ${effectiveCfg.MIXED_INTERLEAVE_LIMIT}, MIXED_RATIO = ${effectiveCfg.MIXED_RATIO} (${effectiveCfg.MIXED_B_FROM}).`,
+        `Case score weights: cycle ${effectiveCfg.WEIGHTS.cycle}, structuring ${effectiveCfg.WEIGHTS.structuring}, dormant ${effectiveCfg.WEIGHTS.dormant}, kyc ${effectiveCfg.WEIGHTS.kyc}.`
+      ],
+      uncertainty: R.holds
+        .filter((h) => caseAccountSet.has(h.id) && h.mixed)
+        .map((h) => `${h.id} is marked mixed (requires account-level review).`)
+    };
+  });
+}
+
+// Auto-register Person 1's real detection engine at module load
+registerDetectionEngine(runBackendDetectionEngine);
+
+/**
+ * Runs detection integration via the registered real detection engine (or injected override).
+ * ML anomaly scores remain mocked via sample_data/scores.json until Person 3 delivers scores.json.
  */
 export function runDetectionIntegration({
   accounts = [],
   transactions = [],
-  config = DEFAULT_DETECTION_CONFIG,
-  baselineTxIds = new Set(),
-  simulatedTime
+  config = DEFAULT_DETECTION_CONFIG
 }) {
   const mlScores = injectedScoreProvider
     ? injectedScoreProvider(accounts, transactions)
     : { ...defaultScores };
 
-  if (injectedEngine) {
-    const engineFindings = injectedEngine(accounts, transactions, config);
-    return { findings: engineFindings, mlScores, source: 'EXTERNAL_ENGINE' };
-  }
+  const rawFindings = injectedEngine
+    ? injectedEngine(accounts, transactions, config)
+    : runBackendDetectionEngine(accounts, transactions, config);
 
-  // Standalone mock integration: evaluate supplied Person 1 findings against CONFIG
-  const mergedConfig = { ...DEFAULT_DETECTION_CONFIG, ...config };
-  const txById = new Map(transactions.map((t) => [t.txId, t]));
-  const accById = new Map(accounts.map((a) => [a.accountId, a]));
-
-  const findings = defaultFindings
-    .map((f) => {
-      // Check which reason rules remain active under the current CONFIG slider values
-      const activeReasons = f.reasons.filter((reason) => {
-        if (reason === 'STRUCTURING_SMURFING') {
-          const evTxs = f.evidenceTxIds.map((id) => txById.get(id)).filter(Boolean);
-          return evTxs.some((t) => t.amount <= mergedConfig.structuringAmountMax) || mergedConfig.structuringAmountMax >= 45000;
-        }
-        if (reason === 'PASS_THROUGH_RATIO') {
-          return mergedConfig.passThroughRatioMin <= 0.95;
-        }
-        if (reason === 'HOP_SPEED') {
-          return mergedConfig.hopSpeedMaxMinutes >= 5;
-        }
-        if (reason === 'DORMANT_SPIKE') {
-          const evTxs = f.evidenceTxIds.map((id) => txById.get(id)).filter(Boolean);
-          return evTxs.some((t) => t.amount >= mergedConfig.dormantSpikeMinAmount);
-        }
-        if (reason === 'KYC_MISMATCH') {
-          const evTxs = f.evidenceTxIds.map((id) => txById.get(id)).filter(Boolean);
-          return evTxs.some((t) => t.amount >= mergedConfig.kycMismatchMinAmount);
-        }
-        if (reason === 'CYCLE_LOOP') {
-          return mergedConfig.cycleLoopSensitivity >= 0.35;
-        }
-        return true;
-      });
-
-      const scaleFactor = activeReasons.length / Math.max(1, f.reasons.length);
-      const adjustedRuleRisk = Number(Math.min(0.99, Math.max(0.1, f.ruleRisk * (0.4 + 0.6 * scaleFactor))).toFixed(2));
-      const mlScore = mlScores[f.accountId] ?? f.modelOutputs?.mlAnomalyScore ?? 0.5;
-
-      return {
-        ...f,
-        reasons: activeReasons.length > 0 ? activeReasons : f.reasons.slice(0, 1),
-        ruleRisk: adjustedRuleRisk,
-        mlScore,
-        modelOutputs: {
-          ...f.modelOutputs,
-          ruleEngineScore: adjustedRuleRisk,
-          mlAnomalyScore: mlScore
-        }
-      };
-    })
-    .filter((f) => f.reasons.length > 0);
-
-  // Reflect any new user-initiated or CSV-imported transactions that cross configured mock thresholds
-  // into mock findings so live transfer alerts & CSV re-analysis can be demonstrated without building a real engine.
-  const newTxs = transactions.filter((t) => !baselineTxIds.has(t.txId));
-  for (const tx of newTxs) {
-    const toAcc = accById.get(tx.to);
-    const fromAcc = accById.get(tx.from);
-    const existingCase = findings.find((f) => f.accountId === tx.to || f.accountId === tx.from);
-
-    let firedRule = null;
-    if (toAcc?.status === 'DORMANT' && tx.amount >= mergedConfig.dormantSpikeMinAmount) {
-      firedRule = 'DORMANT_SPIKE';
-    } else if (
-      (toAcc?.kycTier === 'EXPIRED_KYC' || toAcc?.kycTier === 'MIN_KYC') &&
-      tx.amount >= mergedConfig.kycMismatchMinAmount
-    ) {
-      firedRule = 'KYC_MISMATCH';
-    } else if (tx.amount >= 40000 && tx.amount <= mergedConfig.structuringAmountMax) {
-      firedRule = 'STRUCTURING_SMURFING';
-    } else if (existingCase) {
-      firedRule = 'HOP_SPEED';
-    } else if (tx.amount >= mergedConfig.kycMismatchMinAmount * 1.5) {
-      firedRule = 'PASS_THROUGH_RATIO';
-    }
-
-    if (!firedRule) continue;
-
-    if (existingCase) {
-      if (!existingCase.evidenceTxIds.includes(tx.txId)) {
-        existingCase.evidenceTxIds = [...existingCase.evidenceTxIds, tx.txId];
+  const findings = rawFindings.map((f) => {
+    const mlScore = mlScores[f.accountId] ?? f.mlScore ?? 0.5;
+    return {
+      ...f,
+      mlScore,
+      modelOutputs: {
+        ...f.modelOutputs,
+        ruleEngineScore: f.modelOutputs?.ruleEngineScore ?? f.ruleRisk,
+        mlAnomalyScore: mlScore
       }
-      if (!existingCase.reasons.includes(firedRule)) {
-        existingCase.reasons = [...existingCase.reasons, firedRule];
-      }
-      existingCase.lastHopTimestamp = tx.timestamp || simulatedTime || existingCase.lastHopTimestamp;
-      existingCase.ruleRisk = Number(Math.min(0.99, existingCase.ruleRisk + 0.04).toFixed(2));
-      existingCase.reasonDetails = [
-        ...(existingCase.reasonDetails || []),
-        {
-          ruleId: firedRule,
-          label: firedRule,
-          severity: 'HIGH',
-          detail: `Mock integration alert on ${tx.txId} (${tx.from} -> ${tx.to}, amount ${tx.amount} via ${tx.channel}).`,
-          observedTxIds: [tx.txId]
-        }
-      ];
-      existingCase.graphEdges = [
-        ...(existingCase.graphEdges || []),
-        {
-          id: `E-${tx.txId}`,
-          source: tx.from,
-          target: tx.to,
-          txId: tx.txId,
-          amount: tx.amount,
-          channel: tx.channel,
-          timestamp: tx.timestamp
-        }
-      ];
-    } else {
-      const targetId = toAcc ? toAcc.accountId : tx.to;
-      const mlScore = mlScores[targetId] ?? 0.64;
-      findings.push({
-        caseId: `CASE-LIVE-${tx.txId}`,
-        accountId: targetId,
-        ruleRisk: 0.72,
-        mlScore,
-        status: 'OPEN',
-        detectedAt: tx.timestamp || simulatedTime || new Date().toISOString(),
-        lastHopTimestamp: tx.timestamp || simulatedTime || new Date().toISOString(),
-        reasons: [firedRule],
-        reasonDetails: [
-          {
-            ruleId: firedRule,
-            label: firedRule,
-            severity: 'HIGH',
-            detail: `Mock integration trigger for live transfer ${tx.txId} (${tx.from} -> ${tx.to}, ${tx.amount} via ${tx.channel}).`,
-            observedTxIds: [tx.txId]
-          }
-        ],
-        evidenceTxIds: [tx.txId],
-        relatedAccountIds: [tx.from, tx.to],
-        graphEdges: [
-          {
-            id: `E-${tx.txId}`,
-            source: tx.from,
-            target: tx.to,
-            txId: tx.txId,
-            amount: tx.amount,
-            channel: tx.channel,
-            timestamp: tx.timestamp
-          }
-        ],
-        modelOutputs: {
-          ruleEngineScore: 0.72,
-          mlAnomalyScore: mlScore,
-          note: 'Simulated mock integration output for newly submitted ledger activity.'
-        },
-        assumptions: ['Mock integration adapter triggered on simulated ledger update.'],
-        uncertainty: ['Full multi-hop attribution pending external engine re-run.']
-      });
-    }
-  }
+    };
+  });
 
-  return { findings, mlScores, source: 'MOCK_ADAPTER' };
+  return {
+    findings,
+    mlScores,
+    source: injectedEngine === runBackendDetectionEngine ? 'BACKEND_DETECT_JS' : 'EXTERNAL_ENGINE'
+  };
 }
 
 /**

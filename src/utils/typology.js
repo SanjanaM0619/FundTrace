@@ -45,8 +45,10 @@ export const TYPOLOGY_CATALOG = {
 const ALIAS_MAP = {
   cycle_loop: 'CYCLE_LOOP',
   'cycle loop': 'CYCLE_LOOP',
+  'cycle detection': 'CYCLE_LOOP',
   structuring: 'STRUCTURING_SMURFING',
   smurfing: 'STRUCTURING_SMURFING',
+  'structuring (smurfing)': 'STRUCTURING_SMURFING',
   'structuring / smurfing': 'STRUCTURING_SMURFING',
   structuring_smurfing: 'STRUCTURING_SMURFING',
   dormant_spike: 'DORMANT_SPIKE',

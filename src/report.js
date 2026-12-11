@@ -18,15 +18,23 @@ export function generateInvestigationReport({
     throw new Error('A detection finding is required to generate an investigation report.');
   }
 
-  const txMap = new Map(transactions.map((t) => [t.txId, t]));
+  const txMap = new Map(transactions.map((t) => [t.id ?? t.txId, t]));
   const evidenceTransactions = (finding.evidenceTxIds || [])
     .map((id) => txMap.get(id))
     .filter(Boolean);
 
-  const witnessMinRecords = (envelope?.witnessMin || [])
+  const extractWitnessIds = (witness) => {
+    if (Array.isArray(witness)) return witness;
+    if (witness && Array.isArray(witness.steps)) {
+      return witness.steps.map((s) => s.id ?? s.txId).filter(Boolean);
+    }
+    return [];
+  };
+
+  const witnessMinRecords = extractWitnessIds(envelope?.witnessMin)
     .map((id) => txMap.get(id))
     .filter(Boolean);
-  const witnessMaxRecords = (envelope?.witnessMax || [])
+  const witnessMaxRecords = extractWitnessIds(envelope?.witnessMax)
     .map((id) => txMap.get(id))
     .filter(Boolean);
 

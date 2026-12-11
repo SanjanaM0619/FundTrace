@@ -3,14 +3,6 @@ import { Bell, Building2, Check, FileSpreadsheet, HelpCircle, Lock, PlusCircle }
 import { formatCurrency } from '../utils/typology.js';
 import { MaskedAccountTag, TypologyBadge } from './TypologyBadge.jsx';
 
-const BANKS = [
-  'ALL',
-  'Apex Demo Bank',
-  'Meridian Simulated Bank',
-  'Crestline Trust Bank',
-  'Horizon National Demo'
-];
-
 const STATUS_STYLE = {
   SENT: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
   ACKNOWLEDGED: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40',
@@ -26,13 +18,25 @@ export default function BankInbox({
   onSimulateFollowUpNotice,
   onOpenLienPacket
 }) {
-  const [actingBank, setActingBank] = useState('Meridian Simulated Bank');
-  const [viewSide, setViewSide] = useState('receiving');
+  const [actingBank, setActingBank] = useState('ALL');
+  const [viewSide, setViewSide] = useState('all');
   const [notesByNotice, setNotesByNotice] = useState({});
+
+  const bankOptions = useMemo(() => {
+    const names = new Set();
+    for (const n of notices) {
+      const label = n.toBank ?? n.bankName ?? n.branch;
+      if (label) names.add(label);
+      if (n.fromBank) names.add(n.fromBank);
+    }
+    return ['ALL', ...Array.from(names).sort()];
+  }, [notices]);
 
   const filteredNotices = useMemo(() => {
     if (actingBank === 'ALL' || viewSide === 'all') return notices;
-    if (viewSide === 'receiving') return notices.filter((n) => n.toBank === actingBank);
+    if (viewSide === 'receiving') {
+      return notices.filter((n) => (n.toBank ?? n.bankName ?? n.branch) === actingBank);
+    }
     return notices.filter((n) => n.fromBank === actingBank);
   }, [notices, actingBank, viewSide]);
 
@@ -41,7 +45,7 @@ export default function BankInbox({
     onRespondToNotice({
       noticeId: notice.noticeId,
       action,
-      actingBank: actingBank === 'ALL' ? notice.toBank : actingBank,
+      actingBank: actingBank === 'ALL' ? (notice.toBank ?? notice.bankName ?? notice.branch ?? 'Target Bank') : actingBank,
       note
     });
     setNotesByNotice((prev) => ({ ...prev, [notice.noticeId]: '' }));
@@ -63,9 +67,9 @@ export default function BankInbox({
               onChange={(e) => setActingBank(e.target.value)}
               className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100"
             >
-              {BANKS.map((b) => (
+              {bankOptions.map((b) => (
                 <option key={b} value={b}>
-                  {b === 'ALL' ? 'All Banks' : b}
+                  {b === 'ALL' ? 'All Banks / Branches' : b}
                 </option>
               ))}
             </select>
@@ -154,16 +158,44 @@ export default function BankInbox({
 
               <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div className="text-slate-300">
-                  <strong>{notice.fromBank}</strong> → <strong>{notice.toBank}</strong> •{' '}
-                  <MaskedAccountTag accountId={notice.toAccount} />
+                  {notice.fromBank ? (
+                    <>
+                      <strong>{notice.fromBank}</strong> → <strong>{notice.toBank ?? notice.bankName ?? 'Target'}</strong>
+                    </>
+                  ) : (
+                    <strong>{notice.bankName || notice.bankId || notice.branch || 'Inter-Bank Target'}</strong>
+                  )}
+                  {' • '}
+                  <MaskedAccountTag accountId={notice.toAccount ?? notice.accountId} />
+                  {notice.action && (
+                    <span className="ml-2 rounded bg-slate-800 border border-slate-700 px-1.5 py-0.5 font-mono text-[10px] text-cyan-200">
+                      {notice.action}
+                    </span>
+                  )}
+                  {notice.priority && (
+                    <span className="ml-1 rounded bg-slate-800 border border-slate-700 px-1.5 py-0.5 font-mono text-[10px] uppercase text-amber-300">
+                      {notice.priority}
+                    </span>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-3 font-mono">
-                  <span>Sent: <strong className="text-white">{formatCurrency(notice.amountSent)}</strong></span>
-                  <span className="text-emerald-300">Prov: {formatCurrency(notice.provable)}</span>
-                  <span className="text-amber-300">Cont: {formatCurrency(notice.contested)}</span>
+                  <span>
+                    Exposure: <strong className="text-white">{formatCurrency(notice.amountSent ?? notice.amount)}</strong>
+                  </span>
+                  {notice.holdAmount !== undefined && notice.holdAmount !== null && (
+                    <span className="text-emerald-300">Hold: {formatCurrency(notice.holdAmount)}</span>
+                  )}
+                  {notice.provable !== undefined && notice.provable !== null && (
+                    <span className="text-emerald-300">Prov: {formatCurrency(notice.provable)}</span>
+                  )}
+                  {notice.contested !== undefined && notice.contested !== null && (
+                    <span className="text-amber-300">Cont: {formatCurrency(notice.contested)}</span>
+                  )}
                   <span className="text-slate-400">{(notice.txIds || []).join(', ')}</span>
                 </div>
               </div>
+
+              {notice.summary && <div className="text-xs text-slate-400">{notice.summary}</div>}
 
               <div className="flex flex-wrap gap-1">
                 {(notice.reasons || []).map((r) => (

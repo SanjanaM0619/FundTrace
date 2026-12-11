@@ -49,7 +49,8 @@ export function buildPriorityQueue({
   accounts = [],
   transactions = [],
   simulatedTime,
-  caseStatusOverrides = {}
+  caseStatusOverrides = {},
+  ledger = null
 }) {
   const { ruleWeight, mlWeight, contestedFactor } = PRIORITY_WEIGHTS_AND_ASSUMPTIONS;
 
@@ -60,9 +61,18 @@ export function buildPriorityQueue({
     );
     const riskLikelihood = Number((ruleWeight * ruleRisk + mlWeight * mlScore).toFixed(4));
 
-    const envelope = getAttributionEnvelope(finding.caseId, accounts, transactions, finding);
+    const envelope = getAttributionEnvelope(finding.caseId, accounts, transactions, finding, {
+      ledger,
+      simulatedTime,
+      trailIds: finding.evidenceTxIds
+    });
     const provable = Number(envelope?.bands?.provable ?? envelope?.min ?? 0);
-    const contested = Number(envelope?.bands?.contested ?? Math.max(0, (envelope?.max ?? 0) - provable));
+    const contested = Number(
+      envelope?.bands?.contested ?? Math.max(0, (envelope?.max ?? provable) - provable)
+    );
+    const unlinked = Number(
+      envelope?.bands?.unlinked ?? Math.max(0, Math.max(envelope?.balance ?? 0, 0) - (envelope?.max ?? 0))
+    );
     const amountAtRisk = Math.round(provable + contestedFactor * contested);
 
     const urgency = computeStoppableUrgency(finding.lastHopTimestamp || finding.detectedAt, simulatedTime);
@@ -76,7 +86,7 @@ export function buildPriorityQueue({
       riskLikelihood,
       provable,
       contested,
-      unlinked: Number(envelope?.bands?.unlinked ?? 0),
+      unlinked,
       amountAtRisk,
       urgency,
       priorityScore,
@@ -102,7 +112,7 @@ export function buildPriorityQueue({
       ...item,
       priorityRank,
       rawRiskRank,
-      rankShift: rawRiskRank - priorityRank // positive means moved UP in priority vs raw risk
+      rankShift: rawRiskRank - priorityRank
     };
   });
 }

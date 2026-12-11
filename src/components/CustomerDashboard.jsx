@@ -6,31 +6,31 @@ import { useAccountInspect } from './TypologyBadge.jsx';
 
 const SCRIPTED_TRANSFERS = [
   {
-    id: 'script-structuring',
-    label: 'Structuring ₹48.5k',
-    from: 'ACC-1001',
-    to: 'ACC-1002',
-    amount: 48500,
-    channel: 'IMPS',
-    note: 'Demo tranche'
-  },
-  {
-    id: 'script-dormant',
-    label: 'Dormant Spike ₹60k',
-    from: 'ACC-1007',
-    to: 'ACC-1003',
-    amount: 60000,
-    channel: 'NEFT',
-    note: 'Demo dormant'
-  },
-  {
     id: 'script-kyc',
-    label: 'KYC Mismatch ₹55k',
-    from: 'ACC-1005',
-    to: 'ACC-1008',
-    amount: 55000,
+    label: 'KYC Trail ₹1.2L (A19 → A14)',
+    from: 'A19',
+    to: 'A14',
+    amount: 120000,
+    channel: 'NEFT',
+    note: 'Demo KYC inflow'
+  },
+  {
+    id: 'script-structuring',
+    label: 'Tranche ₹45k (A05 → A07)',
+    from: 'A05',
+    to: 'A07',
+    amount: 45000,
+    channel: 'IMPS',
+    note: 'Demo sub-50k tranche'
+  },
+  {
+    id: 'script-cycle',
+    label: 'Cycle Leg ₹1.0L (A01 → A02)',
+    from: 'A01',
+    to: 'A02',
+    amount: 100000,
     channel: 'RTGS',
-    note: 'Demo KYC'
+    note: 'Demo high-value transfer'
   }
 ];
 
