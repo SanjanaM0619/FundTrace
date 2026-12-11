@@ -7,7 +7,8 @@
    "declaredMonthlyIncome": 400000,
    "balance": 650000,
    "lastActiveDate": "2026-11-20",
-   "status": "active"
+   "status": "active",
+   "bank": "Canara Bank"
   },
   {
    "id": "A02",
@@ -16,7 +17,8 @@
    "declaredMonthlyIncome": 400000,
    "balance": 600000,
    "lastActiveDate": "2026-11-20",
-   "status": "active"
+   "status": "active",
+   "bank": "State Bank"
   },
   {
    "id": "A03",
@@ -25,7 +27,8 @@
    "declaredMonthlyIncome": 400000,
    "balance": 700000,
    "lastActiveDate": "2026-11-20",
-   "status": "active"
+   "status": "active",
+   "bank": "State Bank"
   },
   {
    "id": "A04",
@@ -34,7 +37,8 @@
    "declaredMonthlyIncome": 400000,
    "balance": 560000,
    "lastActiveDate": "2026-11-20",
-   "status": "active"
+   "status": "active",
+   "bank": "HDFC Bank"
   },
   {
    "id": "A05",
@@ -43,7 +47,8 @@
    "declaredMonthlyIncome": 400000,
    "balance": 65000,
    "lastActiveDate": "2026-11-20",
-   "status": "active"
+   "status": "active",
+   "bank": "Canara Bank"
   },
   {
    "id": "A06",
@@ -52,7 +57,8 @@
    "declaredMonthlyIncome": 100000,
    "balance": 3200000,
    "lastActiveDate": "2026-11-20",
-   "status": "active"
+   "status": "active",
+   "bank": "Canara Bank"
   },
   {
    "id": "A07",
@@ -61,7 +67,8 @@
    "declaredMonthlyIncome": 100000,
    "balance": 260000,
    "lastActiveDate": "2026-11-20",
-   "status": "active"
+   "status": "active",
+   "bank": "State Bank"
   },
   {
    "id": "A08",
@@ -70,7 +77,8 @@
    "declaredMonthlyIncome": 100000,
    "balance": 240000,
    "lastActiveDate": "2026-11-20",
-   "status": "active"
+   "status": "active",
+   "bank": "HDFC Bank"
   },
   {
    "id": "A09",
@@ -79,7 +87,8 @@
    "declaredMonthlyIncome": 100000,
    "balance": 300000,
    "lastActiveDate": "2026-11-20",
-   "status": "active"
+   "status": "active",
+   "bank": "ICICI Bank"
   },
   {
    "id": "A10",
@@ -88,7 +97,8 @@
    "declaredMonthlyIncome": 100000,
    "balance": 230000,
    "lastActiveDate": "2026-11-20",
-   "status": "active"
+   "status": "active",
+   "bank": "ICICI Bank"
   },
   {
    "id": "A11",
@@ -97,7 +107,8 @@
    "declaredMonthlyIncome": 300000,
    "balance": 20000,
    "lastActiveDate": "2026-04-20",
-   "status": "dormant"
+   "status": "dormant",
+   "bank": "State Bank"
   },
   {
    "id": "A12",
@@ -106,7 +117,8 @@
    "declaredMonthlyIncome": 100000,
    "balance": 2500000,
    "lastActiveDate": "2026-11-20",
-   "status": "active"
+   "status": "active",
+   "bank": "Canara Bank"
   },
   {
    "id": "A13",
@@ -115,7 +127,8 @@
    "declaredMonthlyIncome": 250000,
    "balance": 640000,
    "lastActiveDate": "2026-11-20",
-   "status": "active"
+   "status": "active",
+   "bank": "State Bank"
   },
   {
    "id": "A14",
@@ -124,7 +137,8 @@
    "declaredMonthlyIncome": 30000,
    "balance": 520000,
    "lastActiveDate": "2026-11-17",
-   "status": "active"
+   "status": "active",
+   "bank": "HDFC Bank"
   },
   {
    "id": "A15",
@@ -133,7 +147,8 @@
    "declaredMonthlyIncome": 200000,
    "balance": 246000,
    "lastActiveDate": "2026-11-14",
-   "status": "active"
+   "status": "active",
+   "bank": "Canara Bank"
   },
   {
    "id": "A16",
@@ -142,7 +157,8 @@
    "declaredMonthlyIncome": 200000,
    "balance": 281000,
    "lastActiveDate": "2026-11-15",
-   "status": "active"
+   "status": "active",
+   "bank": "Canara Bank"
   },
   {
    "id": "A17",
@@ -151,7 +167,8 @@
    "declaredMonthlyIncome": 200000,
    "balance": 123000,
    "lastActiveDate": "2026-11-16",
-   "status": "active"
+   "status": "active",
+   "bank": "Canara Bank"
   },
   {
    "id": "A18",
@@ -160,7 +177,8 @@
    "declaredMonthlyIncome": 200000,
    "balance": 268000,
    "lastActiveDate": "2026-11-17",
-   "status": "active"
+   "status": "active",
+   "bank": "Canara Bank"
   },
   {
    "id": "A19",
@@ -169,7 +187,8 @@
    "declaredMonthlyIncome": 3000000,
    "balance": 9000000,
    "lastActiveDate": "2026-11-20",
-   "status": "active"
+   "status": "active",
+   "bank": "Canara Bank"
   },
   {
    "id": "A20",
@@ -178,7 +197,8 @@
    "declaredMonthlyIncome": 3000000,
    "balance": 9000000,
    "lastActiveDate": "2026-11-20",
-   "status": "active"
+   "status": "active",
+   "bank": "Canara Bank"
   },
   {
    "id": "A21",
@@ -187,7 +207,8 @@
    "declaredMonthlyIncome": 3000000,
    "balance": 9000000,
    "lastActiveDate": "2026-11-20",
-   "status": "active"
+   "status": "active",
+   "bank": "Canara Bank"
   },
   {
    "id": "A22",
@@ -196,7 +217,8 @@
    "declaredMonthlyIncome": 100000,
    "balance": 58000,
    "lastActiveDate": "2026-11-20",
-   "status": "active"
+   "status": "active",
+   "bank": "Canara Bank"
   },
   {
    "id": "A23",
@@ -205,7 +227,8 @@
    "declaredMonthlyIncome": 100000,
    "balance": 269000,
    "lastActiveDate": "2026-11-20",
-   "status": "active"
+   "status": "active",
+   "bank": "Canara Bank"
   },
   {
    "id": "A24",
@@ -214,7 +237,8 @@
    "declaredMonthlyIncome": 100000,
    "balance": 159000,
    "lastActiveDate": "2026-11-20",
-   "status": "active"
+   "status": "active",
+   "bank": "Canara Bank"
   },
   {
    "id": "A25",
@@ -223,7 +247,8 @@
    "declaredMonthlyIncome": 100000,
    "balance": 142000,
    "lastActiveDate": "2026-11-18",
-   "status": "active"
+   "status": "active",
+   "bank": "Canara Bank"
   },
   {
    "id": "A26",
@@ -232,7 +257,8 @@
    "declaredMonthlyIncome": 300000,
    "balance": 73000,
    "lastActiveDate": "2026-11-05",
-   "status": "active"
+   "status": "active",
+   "bank": "HDFC Bank"
   },
   {
    "id": "A27",
@@ -241,7 +267,8 @@
    "declaredMonthlyIncome": 300000,
    "balance": 167000,
    "lastActiveDate": "2026-11-20",
-   "status": "active"
+   "status": "active",
+   "bank": "ICICI Bank"
   },
   {
    "id": "A28",
@@ -250,7 +277,8 @@
    "declaredMonthlyIncome": 300000,
    "balance": 274000,
    "lastActiveDate": "2026-11-20",
-   "status": "active"
+   "status": "active",
+   "bank": "State Bank"
   }
  ],
  "transactions": [
