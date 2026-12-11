@@ -1,48 +1,42 @@
 // Intervention Engine: Freeze Simulator and Minimum Freeze Set.
 // Contracts defined in FUNCTION_CONTRACTS.md Sections 3 and 4.
 
+import { buildTimeGraph } from './timegraph.js';
+
 function compareIds(a, b) {
   const sa = String(a);
   const sb = String(b);
   return sa < sb ? -1 : sa > sb ? 1 : 0;
 }
 
-function normalizeTrailIds(trailIds) {
-  if (trailIds instanceof Set) {
-    return new Set(trailIds);
-  }
-  if (Array.isArray(trailIds)) {
-    return new Set(trailIds);
-  }
-  throw new TypeError('trailIds must be a Set or Array');
-}
-
-function normalizeTransactions(transactions) {
+/**
+ * Validate upfront inputs and normalize settled non-self transfers via the shared TimeGraph.
+ * Non-settled and self-transfer objects are filtered before invoking buildTimeGraph so that
+ * malformed pending/cancelled/self-transfer records remain ignored per contract parity.
+ */
+function extractTransferEdges(transactions, trailIds) {
   if (!Array.isArray(transactions)) {
     throw new TypeError('transactions must be an Array');
   }
-  const normalized = [];
-  for (const tx of transactions) {
+  if (!(trailIds instanceof Set) && !Array.isArray(trailIds)) {
+    throw new TypeError('trailIds must be a Set or Array');
+  }
+
+  const eligibleTransactions = transactions.filter((tx) => {
     if (!tx || typeof tx !== 'object') {
-      throw new TypeError('Each transaction must be an object');
+      return true;
     }
     if (tx.from === tx.to) {
-      continue;
+      return false;
     }
     if (tx.status !== undefined && tx.status !== 'settled') {
-      continue;
+      return false;
     }
-    const t = Date.parse(tx.timestamp);
-    if (!Number.isFinite(t)) {
-      throw new Error(`Invalid transaction timestamp: ${String(tx.timestamp)}`);
-    }
-    if (typeof tx.amount !== 'number' || !Number.isFinite(tx.amount) || tx.amount <= 0) {
-      throw new Error(`Invalid transaction amount for ${String(tx.id)}: ${String(tx.amount)}`);
-    }
-    normalized.push({ ...tx, t });
-  }
-  normalized.sort((a, b) => a.t - b.t || compareIds(a.id, b.id));
-  return normalized;
+    return true;
+  });
+
+  const { edges } = buildTimeGraph(eligibleTransactions, trailIds);
+  return edges.filter((edge) => edge.kind === 'transfer');
 }
 
 function validateFrozenMap(frozen) {
@@ -417,19 +411,18 @@ function checkSetValidity(frozenSet, futureBuckets, stock0) {
  * @returns {{ saved: number, inFlight: number, wronglyBlocked: number }}
  */
 export function freezeAt(transactions, trailIds, frozen) {
-  const trailSet = normalizeTrailIds(trailIds);
-  const txs = normalizeTransactions(transactions);
+  const transferEdges = extractTransferEdges(transactions, trailIds);
   const freezeMap = validateFrozenMap(frozen);
 
   let saved = 0;
   let wronglyBlocked = 0;
 
-  for (const tx of txs) {
-    if (Object.prototype.hasOwnProperty.call(freezeMap, tx.from) && tx.t >= freezeMap[tx.from]) {
-      if (trailSet.has(tx.id)) {
-        saved += tx.amount;
+  for (const edge of transferEdges) {
+    if (Object.prototype.hasOwnProperty.call(freezeMap, edge.from) && edge.t >= freezeMap[edge.from]) {
+      if (edge.fraud) {
+        saved += edge.amount;
       } else {
-        wronglyBlocked += tx.amount;
+        wronglyBlocked += edge.amount;
       }
     }
   }
@@ -452,9 +445,8 @@ export function minFreezeSet(transactions, trailIds, nowMs) {
   }
   const initialStock = arguments.length > 3 && arguments[3] !== undefined ? arguments[3] : undefined;
 
-  const trailSet = normalizeTrailIds(trailIds);
-  const allTxs = normalizeTransactions(transactions);
-  const trailTxs = allTxs.filter((tx) => trailSet.has(tx.id));
+  const allEdges = extractTransferEdges(transactions, trailIds);
+  const trailTxs = allEdges.filter((edge) => edge.fraud);
 
   const histTxs = trailTxs.filter((tx) => tx.t < nowMs);
   const futureTxs = trailTxs.filter((tx) => tx.t >= nowMs);
@@ -476,9 +468,9 @@ export function minFreezeSet(transactions, trailIds, nowMs) {
   }
 
   const nonTrailFutureOut = new Map();
-  for (const tx of allTxs) {
-    if (!trailSet.has(tx.id) && tx.t >= nowMs) {
-      nonTrailFutureOut.set(tx.from, (nonTrailFutureOut.get(tx.from) || 0) + tx.amount);
+  for (const edge of allEdges) {
+    if (!edge.fraud && edge.t >= nowMs) {
+      nonTrailFutureOut.set(edge.from, (nonTrailFutureOut.get(edge.from) || 0) + edge.amount);
     }
   }
 
