@@ -24,9 +24,15 @@ export const FEATURE_COLUMNS = [
  * @returns {Array<object>}
  */
 export function buildFeatures(dataset) {
+  if (!dataset || !Array.isArray(dataset.accounts) || dataset.accounts.length === 0) {
+    return [];
+  }
   const { accounts, transactions } = dataset;
-  const validTxs = (transactions || []).filter(isSettledNonSelf).sort(byTsId);
-  const R = detect({ accounts, transactions: validTxs });
+  const validTxs = (Array.isArray(transactions) ? transactions : []).filter(isSettledNonSelf).sort(byTsId);
+  // Guard empty settled transaction lists before calling detect() (detect() requires >= 1 transaction).
+  const R = validTxs.length > 0
+    ? detect({ accounts, transactions: validTxs })
+    : { pass: {}, hop: {}, risk: {}, byAcc: {} };
   const tx = validTxs;
 
   const limit = CONFIG.STRUCTURING_LIMIT ?? 50000;

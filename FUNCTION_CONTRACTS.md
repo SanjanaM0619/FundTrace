@@ -439,10 +439,32 @@ Inputs:
 - `dataset`: `{ accounts: Array<Account>, transactions: Array<Transaction> }` (uses settled non-self transactions sorted by `timestamp` then `id`)
 
 Behavior:
-- Generates single-input perturbations (`Structuring`, `Hop speed`, `KYC mismatch`, `Dormant spike`, `Cycle detection`, `Pass-through ratio`), validates against negative amounts, overdrafts, out-of-order timestamps, and money conservation (`validateDatasetChange`), re-runs `detect()` on a cloned dataset, and filters out any unrealistic candidate.
+- Generates single-input perturbations (`Structuring`, `Hop speed`, `KYC mismatch`, `Dormant spike`, `Cycle detection`, `Pass-through ratio`), validates basic transaction fields on all records (`validateDatasetChange`) while applying chronological, conservation, opening-balance, and overdraft invariants to settled non-self transactions, safely guards empty settled transaction sets before calling `detect()`, and filters out unrealistic candidates.
 
 Returns:
-- `Array<{ alertId: number | string, change: string, stillFires: boolean, explanation: string }>`
+- `Array<{ alertId: number | string, change: string, stillFires: boolean, explanation: string, modifiedDataset?: { accounts: Array<Account>, transactions: Array<Transaction> } }>`
+
+---
+
+## 10. Live ML Evaluation & Evidence Separation (Person 3)
+
+Module: `src/ml.js`
+
+Functions:
+- `scoreDataset(dataset, model)`
+- `evaluateMlWithEvidence(dataset, model, threshold?, options?)`
+
+Behavior (`scoreDataset`):
+- Validates `dataset.accounts` (non-empty array), `model` (`validateModel`: object with non-empty `model.trees` array of valid tree objects, finite `c_max_samples > 0`, and finite `raw_min`/`raw_max`), and settled non-self transactions (`status === undefined || status === 'settled'`, `from !== to`).
+- Returns `{}` without fabricating zero or misleading scores from zeroed feature vectors when `accounts` is missing/empty, `model` is missing or invalid, or no valid settled non-self transactions exist.
+- Omits any individual account whose computed score is invalid or non-finite (`null`, `NaN`, `±Infinity`) rather than substituting `0`.
+
+Behavior (`evaluateMlWithEvidence`):
+- Filters settled non-self transactions (`status === undefined || status === 'settled'`, `from !== to`) and checks for non-empty `accounts` and valid transactions before calling `detect()` or `scoreDataset()`.
+- **Empty accounts or empty settled transaction set:** returns `{ available: false, reason, threshold, mlAlerts: [], scoresByAccount: {}, missingScoreAccounts, ruleFlaggedAccounts: [], ruleTrailIds: [] }` without fabricating zero scores.
+- **Missing or invalid model** (missing `model`, missing/empty/non-array `model.trees`, malformed tree arrays, or invalid bounds, when no `options.mlScores` override is given): still runs deterministic `detect()` so `ruleFlaggedAccounts` and `ruleTrailIds` remain accurate and separate from ML, while returning `{ available: false, reason, threshold, mlAlerts: [], scoresByAccount: {}, missingScoreAccounts, ruleFlaggedAccounts, ruleTrailIds }`.
+- **Missing or non-finite individual account scores** (missing entry, `undefined`, `NaN`, `±Infinity`, or outside `[0, 1]`): never uses a silent `?? 0` fallback. Excludes affected accounts from `scoresByAccount` and `mlAlerts`, records them sorted in `missingScoreAccounts`, and sets a descriptive `reason`. Returns `available: false` if no valid account scores remain (otherwise `available: true` for valid accounts while explicitly surfacing `missingScoreAccounts` and `reason`).
+- **Valid model, valid transactions, and complete scores:** returns `{ available: true, reason: null, threshold, mlAlerts, scoresByAccount, missingScoreAccounts: [], ruleFlaggedAccounts, ruleTrailIds }`, linking ML-flagged accounts to rule-detected transaction evidence while keeping ML-only alerts (`mlOnly: true`) distinct from deterministic rule alerts.
 
 ---
 
