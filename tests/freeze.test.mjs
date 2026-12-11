@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { detect } from '../src/detect.js';
 import { bankStore } from '../src/bankStore.js';
+import { buildTimeGraph } from '../src/timegraph.js';
 import { freezeAt, minFreezeSet } from '../src/freeze.js';
 
 const at = (h, m = 0) => `2026-11-20T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00.000Z`;
@@ -295,4 +296,94 @@ test('minFreezeSet multi-bucket historical SCC conservation and bankStore live t
     reason: null,
   });
   bankStore.reset();
+});
+
+test('TimeGraph integration: parallel same-timestamp A->B transfers, carry-edge exclusion, and filtering parity', () => {
+  const txs = [
+    T('T2', 'A', 'B', 40, 9, 0),
+    T('T1', 'A', 'B', 60, 9, 0),
+    T('T3', 'B', 'C', 100, 10, 0),
+    T('T_SELF', 'A', 'A', 500, 9, 0),
+    T('T_PENDING', 'A', 'B', 999, 9, 0, { status: 'pending', amount: -5, timestamp: 'not-a-date' }),
+    T('T_LEGIT_PENDING', 'A', 'Z', 250, 9, 30, { status: 'failed' }),
+  ];
+  const trailIds = ['T1', 'T2', 'T3', 'T_SELF', 'T_PENDING'];
+
+  const cleanTxs = txs.filter(
+    (tx) => tx.from !== tx.to && (tx.status === undefined || tx.status === 'settled')
+  );
+  const graph = buildTimeGraph(cleanTxs, trailIds);
+  const transferEdges = graph.edges.filter((e) => e.kind === 'transfer');
+  const carryEdges = graph.edges.filter((e) => e.kind === 'carry');
+
+  // Parallel A->B transfers at 09:00 remain separate edges (total 100) and carry edges exist (B at 09:00 -> B at 10:00).
+  assert.equal(transferEdges.length, 3);
+  assert.ok(carryEdges.length >= 1);
+  assert.deepEqual(transferEdges.map((e) => e.id), ['T1', 'T2', 'T3']);
+
+  const graphTotal = transferEdges.reduce((sum, e) => sum + e.amount, 0);
+  assert.equal(graphTotal, 200);
+
+  // Carry edges must not be counted as additional money transfers in freezeAt or minFreezeSet.
+  assert.deepEqual(freezeAt(txs, trailIds, { A: ms(9, 0), B: ms(10, 0) }), {
+    saved: 200,
+    inFlight: 0,
+    wronglyBlocked: 0,
+  });
+  assert.deepEqual(minFreezeSet(txs, trailIds, ms(9, 0), { A: 100 }), {
+    accounts: ['A'],
+    cutValue: 200,
+    unsupported: false,
+    reason: null,
+  });
+
+  // Malformed settled transaction still rejects via shared TimeGraph validation.
+  assert.throws(
+    () => freezeAt([T('T_BAD', 'A', 'B', -10, 9, 0)], ['T_BAD'], {}),
+    /amount/i
+  );
+  assert.throws(() => freezeAt(null, [], {}), TypeError);
+  assert.throws(() => minFreezeSet(cleanTxs, null, ms(9, 0)), TypeError);
+});
+
+test('TimeGraph integration: future simultaneous SCC no-self-funding and data.json parity', () => {
+  // Future simultaneous SCC {A, B} with zero initial stock creates zero artificial stock;
+  // only existing future edges must be blocked, preserving no-self-funding.
+  const futureCycle = [
+    T('T1', 'A', 'B', 100, 10, 0),
+    T('T2', 'B', 'A', 60, 10, 0),
+    T('T3', 'B', 'Exit', 50, 11, 0),
+  ];
+  const cycleRes = minFreezeSet(futureCycle, ['T1', 'T2', 'T3'], ms(10, 0));
+  assert.equal(cycleRes.unsupported, false);
+  assert.deepEqual(cycleRes.accounts, ['A', 'B']);
+  assert.equal(cycleRes.cutValue, 210);
+
+  // Exact output parity on src/data/data.json after TimeGraph connection.
+  const data = JSON.parse(fs.readFileSync(new URL('../src/data/data.json', import.meta.url), 'utf8'));
+  const R = detect(data);
+
+  assert.deepEqual(freezeAt(data.transactions, R.trailIds, { A01: ms(9, 0), A05: ms(10, 12), A11: ms(14, 0) }), {
+    saved: 1971397,
+    inFlight: 0,
+    wronglyBlocked: 0,
+  });
+  assert.deepEqual(minFreezeSet(data.transactions, R.trailIds, ms(8, 0)), {
+    accounts: ['A01', 'A06', 'A12', 'A21'],
+    cutValue: 5021397,
+    unsupported: false,
+    reason: null,
+  });
+  assert.deepEqual(minFreezeSet(data.transactions, R.trailIds, ms(10, 5)), {
+    accounts: ['A05', 'A12', 'A21'],
+    cutValue: 2151397,
+    unsupported: false,
+    reason: null,
+  });
+  assert.deepEqual(minFreezeSet(data.transactions, R.trailIds, ms(14, 5)), {
+    accounts: ['A11'],
+    cutValue: 595000,
+    unsupported: false,
+    reason: null,
+  });
 });
