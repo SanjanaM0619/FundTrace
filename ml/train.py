@@ -184,9 +184,9 @@ def main() -> None:
     raw_base = -clf.score_samples(X_base)
     model_base = normalize_iforest(raw_base, raw_min, raw_max)
 
-    scores_payload = {
-        "_note": "ML score as of initial data (IsolationForest trained on synthetic seeds 1-5; static snapshot, does not update live).",
-    }
+    # Flat { accountId: score } map per FUNCTION_CONTRACTS.md Section 6
+    # (static snapshot as of initial data; metadata lives in model.json & results.json)
+    scores_payload = {}
     for acc_id, sc in zip(base_df["account_id"], model_base):
         scores_payload[str(acc_id)] = round(float(sc), 4)
 
@@ -250,7 +250,7 @@ def main() -> None:
 Top 5 anomaly scores on the 28 baseline accounts (`src/data/data.json`):
 """
     top_base = sorted(
-        [(k, v) for k, v in scores_payload.items() if k != "_note"],
+        [(k, v) for k, v in scores_payload.items()],
         key=lambda x: -x[1],
     )[:5]
     for acc_id, sc in top_base:

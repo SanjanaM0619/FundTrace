@@ -2,6 +2,9 @@ import { CONFIG, detect } from './detect.js';
 
 const D = 864e5;
 const ts = x => new Date(x.timestamp).getTime();
+const idCmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const byTsId = (a, b) => ts(a) - ts(b) || idCmp(a.id || '', b.id || '');
+const isSettledNonSelf = t => t && t.from !== t.to && (t.status === undefined || t.status === 'settled');
 
 export const FEATURE_COLUMNS = [
   'pass_through_ratio',
@@ -21,9 +24,16 @@ export const FEATURE_COLUMNS = [
  * @returns {Array<object>}
  */
 export function buildFeatures(dataset) {
+  if (!dataset || !Array.isArray(dataset.accounts) || dataset.accounts.length === 0) {
+    return [];
+  }
   const { accounts, transactions } = dataset;
-  const R = detect({ accounts, transactions });
-  const tx = R.tx;
+  const validTxs = (Array.isArray(transactions) ? transactions : []).filter(isSettledNonSelf).sort(byTsId);
+  // Guard empty settled transaction lists before calling detect() (detect() requires >= 1 transaction).
+  const R = validTxs.length > 0
+    ? detect({ accounts, transactions: validTxs })
+    : { pass: {}, hop: {}, risk: {}, byAcc: {} };
+  const tx = validTxs;
 
   const limit = CONFIG.STRUCTURING_LIMIT ?? 50000;
   const near = CONFIG.STRUCTURING_NEAR ?? 0.8 * limit;

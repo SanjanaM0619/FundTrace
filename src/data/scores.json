@@ -1,5 +1,4 @@
 {
- "_note": "ML score as of initial data (IsolationForest trained on synthetic seeds 1-5; static snapshot, does not update live).",
  "A01": 0.3655,
  "A02": 0.4593,
  "A03": 0.4647,
