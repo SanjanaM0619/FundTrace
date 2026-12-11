@@ -210,6 +210,7 @@ export default function App() {
               priorityQueue={priorityQueue}
               findings={detectionOutput.findings}
               detectionSource={detectionOutput.source}
+              mlStatus={detectionOutput.mlStatus}
               notices={storeState.notices}
               auditLog={storeState.auditLog}
               thresholdConfig={storeState.thresholdConfig}

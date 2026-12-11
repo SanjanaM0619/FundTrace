@@ -1,23 +1,30 @@
-import defaultScores from '../../sample_data/scores.json';
+import defaultModel from '../data/model.json';
 import { CONFIG as ENGINE_CONFIG, detect, groupCases } from '../detect.js';
+import { evaluateMlWithEvidence, scoreDataset } from '../ml.js';
 import { buildTimeGraph } from '../timegraph.js';
 import { toBackendAccounts, toBackendTransactions } from './attributionAdapter.js';
 
 /**
- * Default detection threshold CONFIG bound to Person 1's detect.js CONFIG
- * and threshold controls.
+ * Default detection threshold CONFIG bound to Person 1's detect.js CONFIG.
  */
 export const DEFAULT_DETECTION_CONFIG = {
-  structuringAmountMax: 50000,
-  passThroughRatioMin: 0.9,
   hopSpeedMaxMinutes: ENGINE_CONFIG.HOP_FAST_MIN ?? 60,
-  dormantSpikeMinAmount: 200000,
-  kycMismatchMinAmount: 40000,
-  cycleLoopSensitivity: 0.7
+  mixedInterleaveLimit: ENGINE_CONFIG.MIXED_INTERLEAVE_LIMIT ?? 2,
+  mixedRatio: ENGINE_CONFIG.MIXED_RATIO ?? 0.8
 };
 
 let injectedEngine = null;
 let injectedScoreProvider = null;
+let injectedModelProvider = null;
+
+function normalizeBackendAccountsForEngines(accounts = []) {
+  return toBackendAccounts(accounts).map((acc) => ({
+    ...acc,
+    declaredMonthlyIncome: acc.declaredMonthlyIncome ?? 100000,
+    lastActiveDate: acc.lastActiveDate ?? '2026-01-01',
+    status: acc.status === 'SIMULATED_HOLD' ? 'frozen' : (acc.status ?? 'active')
+  }));
+}
 
 /**
  * Registers the external detection engine. Defaults to Person 1's real detect() + groupCases().
@@ -27,11 +34,71 @@ export function registerDetectionEngine(fn) {
 }
 
 /**
- * Allows final integration to inject Person 3's real ML score provider:
- * fn(accounts, transactions) => Record<accountId, number>
+ * Optional override for ML score provider:
+ * fn(accounts, transactions, context) => Record<accountId, number> | evaluateMlWithEvidenceResult
  */
 export function registerScoreProvider(fn) {
   injectedScoreProvider = typeof fn === 'function' ? fn : null;
+}
+
+/**
+ * Optional override for ML model provider (defaults to src/data/model.json).
+ */
+export function registerModelProvider(fn) {
+  injectedModelProvider = typeof fn === 'function' ? fn : null;
+}
+
+/**
+ * Runs Person 3's scoreDataset() + evaluateMlWithEvidence() on the live dataset snapshot.
+ * Never fabricates 0 or 0.5 for missing/unavailable scores.
+ */
+export function runMlScoring({
+  accounts = [],
+  transactions = [],
+  model = undefined,
+  threshold = undefined,
+  options = undefined
+}) {
+  const backendAccounts = normalizeBackendAccountsForEngines(accounts);
+  const backendTxs = toBackendTransactions(transactions);
+  const effectiveModel =
+    model !== undefined
+      ? model
+      : injectedModelProvider
+        ? injectedModelProvider()
+        : defaultModel;
+
+  if (injectedScoreProvider) {
+    const custom = injectedScoreProvider(backendAccounts, backendTxs, {
+      model: effectiveModel,
+      threshold,
+      options
+    });
+    if (custom && typeof custom === 'object' && 'scoresByAccount' in custom && 'available' in custom) {
+      return custom;
+    }
+    return evaluateMlWithEvidence(
+      { accounts: backendAccounts, transactions: backendTxs },
+      effectiveModel,
+      threshold,
+      { ...(options || {}), mlScores: custom || {} }
+    );
+  }
+
+  // Compute live IsolationForest scores directly via scoreDataset + evaluateMlWithEvidence
+  const liveDataset = { accounts: backendAccounts, transactions: backendTxs };
+  const datasetScores = effectiveModel ? scoreDataset(liveDataset, effectiveModel) : {};
+  const evaluation = evaluateMlWithEvidence(
+    liveDataset,
+    effectiveModel,
+    threshold,
+    options || (Object.keys(datasetScores).length > 0 ? { mlScores: datasetScores } : undefined)
+  );
+
+  return {
+    ...evaluation,
+    datasetScores
+  };
 }
 
 /**
@@ -39,12 +106,7 @@ export function registerScoreProvider(fn) {
  * and src/timegraph.js (buildTimeGraph) without modifying detection logic.
  */
 export function runBackendDetectionEngine(accounts = [], transactions = [], config = DEFAULT_DETECTION_CONFIG) {
-  const backendAccounts = toBackendAccounts(accounts).map((acc) => ({
-    ...acc,
-    declaredMonthlyIncome: acc.declaredMonthlyIncome ?? 100000,
-    lastActiveDate: acc.lastActiveDate ?? '2026-01-01',
-    status: acc.status === 'SIMULATED_HOLD' ? 'frozen' : (acc.status ?? 'active')
-  }));
+  const backendAccounts = normalizeBackendAccountsForEngines(accounts);
   const backendTxs = toBackendTransactions(transactions);
 
   if (backendAccounts.length === 0 || backendTxs.length === 0) {
@@ -54,7 +116,9 @@ export function runBackendDetectionEngine(accounts = [], transactions = [], conf
   const R = detect({ accounts: backendAccounts, transactions: backendTxs });
   const effectiveCfg = {
     ...ENGINE_CONFIG,
-    HOP_FAST_MIN: config?.hopSpeedMaxMinutes ?? ENGINE_CONFIG.HOP_FAST_MIN
+    HOP_FAST_MIN: config?.hopSpeedMaxMinutes ?? ENGINE_CONFIG.HOP_FAST_MIN,
+    MIXED_INTERLEAVE_LIMIT: config?.mixedInterleaveLimit ?? ENGINE_CONFIG.MIXED_INTERLEAVE_LIMIT,
+    MIXED_RATIO: config?.mixedRatio ?? ENGINE_CONFIG.MIXED_RATIO
   };
   const cases = groupCases(R, effectiveCfg);
   const timeGraph = buildTimeGraph(backendTxs, R.trailIds);
@@ -68,7 +132,6 @@ export function runBackendDetectionEngine(accounts = [], transactions = [], conf
     const primaryAccountId = c.flags[0]?.accounts[0] || c.accounts[0];
     const caseAccountSet = new Set(c.accounts);
 
-    // Include trail transfer edges and intra-case edges for graph visualization
     const caseEdges = transferEdges
       .filter((e) => c.txIds.includes(e.txId) || (caseAccountSet.has(e.from) && caseAccountSet.has(e.to) && e.fraud))
       .map((e) => ({
@@ -109,7 +172,6 @@ export function runBackendDetectionEngine(accounts = [], transactions = [], conf
       evidenceTxIds,
       relatedAccountIds: c.accounts,
       graphEdges: caseEdges,
-      // Real backend references for attribution/freeze/interbank adapters
       trailIds: new Set(evidenceTxIds),
       globalTrailIds: R.trailIds,
       ledger: R.ledger,
@@ -117,7 +179,7 @@ export function runBackendDetectionEngine(accounts = [], transactions = [], conf
       modelOutputs: {
         ruleEngineScore: ruleRisk,
         mlAnomalyScore: null,
-        note: 'Rule score supplied by src/detect.js; ML score mocked until Person 3 integration.'
+        note: 'Rule score supplied by src/detect.js; ML score computed live by src/ml.js.'
       },
       assumptions: [
         `MIXED_INTERLEAVE_LIMIT = ${effectiveCfg.MIXED_INTERLEAVE_LIMIT}, MIXED_RATIO = ${effectiveCfg.MIXED_RATIO} (${effectiveCfg.MIXED_B_FROM}).`,
@@ -134,31 +196,55 @@ export function runBackendDetectionEngine(accounts = [], transactions = [], conf
 registerDetectionEngine(runBackendDetectionEngine);
 
 /**
- * Runs detection integration via the registered real detection engine (or injected override).
- * ML anomaly scores remain mocked via sample_data/scores.json until Person 3 delivers scores.json.
+ * Runs deterministic rule detection AND live Person 3 ML scoring.
+ * Never fabricates 0 or 0.5 when ML scores are unavailable or missing for an account.
  */
 export function runDetectionIntegration({
   accounts = [],
   transactions = [],
-  config = DEFAULT_DETECTION_CONFIG
+  config = DEFAULT_DETECTION_CONFIG,
+  mlModel = undefined,
+  mlThreshold = undefined,
+  mlOptions = undefined
 }) {
-  const mlScores = injectedScoreProvider
-    ? injectedScoreProvider(accounts, transactions)
-    : { ...defaultScores };
+  const mlEvaluation = runMlScoring({
+    accounts,
+    transactions,
+    model: mlModel,
+    threshold: mlThreshold,
+    options: mlOptions
+  });
+
+  const mlScores = mlEvaluation.scoresByAccount || {};
+  const missingSet = new Set(mlEvaluation.missingScoreAccounts || []);
 
   const rawFindings = injectedEngine
     ? injectedEngine(accounts, transactions, config)
     : runBackendDetectionEngine(accounts, transactions, config);
 
   const findings = rawFindings.map((f) => {
-    const mlScore = mlScores[f.accountId] ?? f.mlScore ?? 0.5;
+    const hasValidScore =
+      mlEvaluation.available &&
+      !missingSet.has(f.accountId) &&
+      Object.prototype.hasOwnProperty.call(mlScores, f.accountId) &&
+      typeof mlScores[f.accountId] === 'number' &&
+      Number.isFinite(mlScores[f.accountId]);
+
+    const mlScore = hasValidScore ? mlScores[f.accountId] : null;
     return {
       ...f,
       mlScore,
+      mlMissing: mlScore === null,
+      mlUnavailableReason: mlScore === null ? mlEvaluation.reason : null,
       modelOutputs: {
         ...f.modelOutputs,
         ruleEngineScore: f.modelOutputs?.ruleEngineScore ?? f.ruleRisk,
-        mlAnomalyScore: mlScore
+        mlAnomalyScore: mlScore,
+        mlAvailable: mlEvaluation.available,
+        note:
+          mlScore !== null
+            ? 'Rule score from src/detect.js; live ML anomaly score from src/ml.js (synthetic model).'
+            : mlEvaluation.reason || 'ML anomaly score unavailable (not fabricated).'
       }
     };
   });
@@ -166,6 +252,17 @@ export function runDetectionIntegration({
   return {
     findings,
     mlScores,
+    mlStatus: {
+      available: Boolean(mlEvaluation.available),
+      reason: mlEvaluation.reason ?? null,
+      threshold: mlEvaluation.threshold,
+      mlAlerts: mlEvaluation.mlAlerts || [],
+      missingScoreAccounts: mlEvaluation.missingScoreAccounts || [],
+      ruleFlaggedAccounts: mlEvaluation.ruleFlaggedAccounts || [],
+      ruleTrailIds: mlEvaluation.ruleTrailIds || [],
+      source: injectedScoreProvider ? 'INJECTED_ML' : mlEvaluation.available ? 'BACKEND_ML_JS' : 'UNAVAILABLE',
+      syntheticBaselineNote: 'Synthetic baseline & IsolationForest model (src/data/data.json, src/data/model.json)'
+    },
     source: injectedEngine === runBackendDetectionEngine ? 'BACKEND_DETECT_JS' : 'EXTERNAL_ENGINE'
   };
 }

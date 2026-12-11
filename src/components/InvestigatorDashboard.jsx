@@ -35,6 +35,7 @@ export default function InvestigatorDashboard({
   priorityQueue,
   findings,
   detectionSource,
+  mlStatus,
   notices,
   auditLog,
   thresholdConfig,
@@ -175,6 +176,7 @@ export default function InvestigatorDashboard({
             queue={priorityQueue}
             selectedCaseId={selectedFinding?.caseId}
             newAlertCaseIds={newAlertCaseIds}
+            mlStatus={mlStatus}
             onSelectCase={(caseId) => {
               setSelectedCaseId(caseId);
               onRecordAudit?.({ action: 'CASE_OPENED', targetId: caseId });

@@ -56,10 +56,15 @@ export function buildPriorityQueue({
 
   const enriched = findings.map((finding) => {
     const ruleRisk = Number(finding.ruleRisk ?? finding.modelOutputs?.ruleEngineScore ?? 0);
-    const mlScore = Number(
-      mlScores[finding.accountId] ?? finding.mlScore ?? finding.modelOutputs?.mlAnomalyScore ?? 0
-    );
-    const riskLikelihood = Number((ruleWeight * ruleRisk + mlWeight * mlScore).toFixed(4));
+    const rawMl =
+      Object.prototype.hasOwnProperty.call(mlScores, finding.accountId)
+        ? mlScores[finding.accountId]
+        : finding.mlScore;
+    const hasMlScore = typeof rawMl === 'number' && Number.isFinite(rawMl);
+    const mlScore = hasMlScore ? rawMl : null;
+    const riskLikelihood = hasMlScore
+      ? Number((ruleWeight * ruleRisk + mlWeight * mlScore).toFixed(4))
+      : Number(ruleRisk.toFixed(4));
 
     const envelope = getAttributionEnvelope(finding.caseId, accounts, transactions, finding, {
       ledger,
@@ -83,6 +88,7 @@ export function buildPriorityQueue({
       accountId: finding.accountId,
       ruleRisk,
       mlScore,
+      mlMissing: !hasMlScore,
       riskLikelihood,
       provable,
       contested,

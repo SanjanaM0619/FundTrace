@@ -771,7 +771,15 @@ export default function EvidenceView({ finding, accounts, transactions, onRecord
                 Rule: <strong>{finding.modelOutputs?.ruleEngineScore ?? finding.ruleRisk}</strong>
               </span>
               <span className="rounded-lg bg-slate-950 border border-slate-800 px-3 py-1.5">
-                ML: <strong>{finding.modelOutputs?.mlAnomalyScore ?? finding.mlScore ?? 'N/A'}</strong>
+                ML:{' '}
+                <strong>
+                  {finding.modelOutputs?.mlAnomalyScore !== null &&
+                  finding.modelOutputs?.mlAnomalyScore !== undefined
+                    ? finding.modelOutputs.mlAnomalyScore
+                    : finding.mlScore !== null && finding.mlScore !== undefined
+                      ? finding.mlScore
+                      : 'Unavailable'}
+                </strong>
               </span>
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">

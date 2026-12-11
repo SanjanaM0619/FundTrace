@@ -116,7 +116,10 @@ export default function ReportView({
           <div className="rounded-xl bg-slate-950/70 p-3 border border-slate-800">
             <div className="text-slate-400">Rule / ML</div>
             <div className="font-mono text-white">
-              {report.modelOutputs.ruleEngineScore} / {report.modelOutputs.mlAnomalyScore}
+              {report.modelOutputs.ruleEngineScore} /{' '}
+              {report.modelOutputs.mlAnomalyScore !== null && report.modelOutputs.mlAnomalyScore !== undefined
+                ? report.modelOutputs.mlAnomalyScore
+                : 'Unavailable'}
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/70 p-3 border border-slate-800">

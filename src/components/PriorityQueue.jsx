@@ -26,6 +26,7 @@ export default function PriorityQueue({
   queue,
   selectedCaseId,
   newAlertCaseIds = new Set(),
+  mlStatus = null,
   onSelectCase,
   onOpenEvidence,
   onOpenReport,
@@ -94,6 +95,69 @@ export default function PriorityQueue({
         )}
       </div>
 
+      {/* Honest ML Status & Synthetic Baseline Notice */}
+      {mlStatus && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800/90 bg-slate-900/60 px-4 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                mlStatus.available
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                  : 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+              }`}
+            >
+              {mlStatus.available ? `ML ACTIVE (${mlStatus.source})` : 'ML UNAVAILABLE'}
+            </span>
+            {typeof mlStatus.threshold === 'number' && (
+              <span className="font-mono text-[11px] text-slate-400">
+                Threshold: {mlStatus.threshold.toFixed(4)}
+              </span>
+            )}
+            {mlStatus.reason && <span className="text-amber-300">{mlStatus.reason}</span>}
+          </div>
+          {mlStatus.syntheticBaselineNote && (
+            <span className="text-[11px] text-slate-500">{mlStatus.syntheticBaselineNote}</span>
+          )}
+        </div>
+      )}
+
+      {/* ML Anomaly Alerts (from evaluateMlWithEvidence) */}
+      {mlStatus?.available && mlStatus.mlAlerts?.length > 0 && (
+        <div className="rounded-2xl border border-slate-800/90 bg-slate-900/60 px-4 py-3 space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-cyan-200">
+              ML Anomaly Alerts ({mlStatus.mlAlerts.length} accounts ≥{' '}
+              {mlStatus.threshold?.toFixed(2)})
+            </span>
+            <span className="text-[11px] text-slate-400">
+              Account-level IsolationForest scores separated from deterministic rules
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {mlStatus.mlAlerts.map((al) => (
+              <div
+                key={al.accountId}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-1 text-xs"
+              >
+                <MaskedAccountTag accountId={al.accountId} />
+                <span className="font-mono font-semibold text-amber-300">
+                  {al.score.toFixed(4)}
+                </span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                    al.mlOnly
+                      ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40'
+                      : 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
+                  }`}
+                >
+                  {al.mlOnly ? 'ML-ONLY' : 'RULE + ML'}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Queue Table */}
       <div className="rounded-2xl border border-slate-800/90 bg-slate-900/60 overflow-hidden">
         <div className="overflow-x-auto">
@@ -158,7 +222,14 @@ export default function PriorityQueue({
                       <MaskedAccountTag accountId={item.accountId} />
                     </td>
                     <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-400">
-                      {item.ruleRisk.toFixed(2)} / {item.mlScore.toFixed(2)}
+                      {item.ruleRisk.toFixed(2)} /{' '}
+                      {item.mlScore !== null && Number.isFinite(item.mlScore) ? (
+                        item.mlScore.toFixed(2)
+                      ) : (
+                        <span title="ML score unavailable (not fabricated)" className="text-amber-300">
+                          N/A
+                        </span>
+                      )}
                     </td>
                     <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-200">
                       {(item.riskLikelihood * 100).toFixed(0)}%

@@ -129,7 +129,10 @@ export function generateInvestigationReport({
     detectionExplanations,
     modelOutputs: {
       ruleEngineScore: finding.modelOutputs?.ruleEngineScore ?? finding.ruleRisk ?? 0,
-      mlAnomalyScore: finding.modelOutputs?.mlAnomalyScore ?? priorityItem?.mlScore ?? 0,
+      mlAnomalyScore:
+        finding.modelOutputs?.mlAnomalyScore !== undefined
+          ? finding.modelOutputs.mlAnomalyScore
+          : priorityItem?.mlScore ?? null,
       combinedLikelihood: priorityItem?.riskLikelihood ?? null,
       note: finding.modelOutputs?.note || 'Supplied by external detection and ML engines.'
     },
@@ -184,7 +187,7 @@ export function formatReportAsMarkdown(report) {
     ``,
     `## 4. Model Outputs (Separate from Observed Facts)`,
     `- **Rule Engine Score:** ${report.modelOutputs.ruleEngineScore}`,
-    `- **ML Anomaly Score:** ${report.modelOutputs.mlAnomalyScore}`,
+    `- **ML Anomaly Score:** ${report.modelOutputs.mlAnomalyScore !== null && report.modelOutputs.mlAnomalyScore !== undefined ? report.modelOutputs.mlAnomalyScore : 'Unavailable (missing)'}`,
     `- **Note:** ${report.modelOutputs.note}`,
     ``,
     `## 5. Attribution Results`,
