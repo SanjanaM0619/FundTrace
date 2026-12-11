@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  ArrowLeftRight,
+  ArrowRight,
   FileSpreadsheet,
   FileText,
   FlaskConical,
@@ -7,9 +9,12 @@ import {
   ListOrdered,
   Network,
   ShieldCheck,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Sparkles
 } from 'lucide-react';
+import sharedData from '../data/data.json' with { type: 'json' };
 import PriorityQueue from './PriorityQueue.jsx';
+import TransactionLedgerView, { sortTransactionsNewestFirst } from './TransactionLedgerView.jsx';
 import EvidenceView from './EvidenceView.jsx';
 import ReportView from './ReportView.jsx';
 import BankInbox from './BankInbox.jsx';
@@ -18,10 +23,16 @@ import CsvUpload from './CsvUpload.jsx';
 import ThresholdControls from './ThresholdControls.jsx';
 import AuditLog from './AuditLog.jsx';
 import FraudGymPanel from './FraudGymPanel.jsx';
+import { MaskedAccountTag } from './TypologyBadge.jsx';
 import { formatCurrency } from '../utils/typology.js';
+
+const BASELINE_LEDGER_TX_IDS = new Set(
+  (sharedData.transactions || []).map((tx) => tx.txId ?? tx.id).filter(Boolean)
+);
 
 const NAV_ITEMS = [
   { id: 'queue', label: 'Priority Queue', icon: ListOrdered },
+  { id: 'transactions', label: 'Transactions', icon: ArrowLeftRight },
   { id: 'evidence', label: 'Evidence', icon: Network },
   { id: 'report', label: 'Report', icon: FileText },
   { id: 'inbox', label: 'Bank Inbox', icon: Inbox },
@@ -64,11 +75,25 @@ export default function InvestigatorDashboard({
     findings[0] ||
     null;
 
+  const totalTransactionVolume = transactions.reduce((sum, tx) => sum + Number(tx.amount || 0), 0);
+  const suspiciousAccountsCount = new Set([
+    ...findings.flatMap((f) => f.relatedAccountIds || [f.accountId]).filter(Boolean),
+    ...(mlStatus?.mlAlerts || []).map((a) => a.accountId).filter(Boolean)
+  ]).size;
   const totalAtRisk = priorityQueue.reduce((sum, item) => sum + item.amountAtRisk, 0);
   const highCriticalCount = priorityQueue.filter(
     (item) => item.priorityLevel === 'CRITICAL' || item.priorityLevel === 'HIGH'
   ).length;
   const pendingNoticesCount = notices.filter((n) => n.status === 'SENT').length;
+  const recentSortedTransactions = useMemo(() => sortTransactionsNewestFirst(transactions), [transactions]);
+  const liveTransactions = useMemo(
+    () => recentSortedTransactions.filter((tx) => !BASELINE_LEDGER_TX_IDS.has(tx.txId ?? tx.id)),
+    [recentSortedTransactions]
+  );
+  const recentFeedPreview = useMemo(
+    () => (liveTransactions.length > 0 ? liveTransactions.slice(0, 5) : recentSortedTransactions.slice(0, 5)),
+    [liveTransactions, recentSortedTransactions]
+  );
 
   function openCaseTab(caseId, tabId) {
     setSelectedCaseId(caseId);
@@ -101,11 +126,13 @@ export default function InvestigatorDashboard({
             const badge =
               item.id === 'queue'
                 ? priorityQueue.length
-                : item.id === 'inbox'
-                  ? notices.length
-                  : item.id === 'audit'
-                    ? auditLog.length
-                    : null;
+                : item.id === 'transactions'
+                  ? transactions.length
+                  : item.id === 'inbox'
+                    ? notices.length
+                    : item.id === 'audit'
+                      ? auditLog.length
+                      : null;
 
             return (
               <button
@@ -155,7 +182,23 @@ export default function InvestigatorDashboard({
       {/* Main Content */}
       <div className="lg:col-span-9 space-y-4">
         {/* Live KPI Strip */}
-        <div className="no-print grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="no-print grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+          <div className="rounded-2xl border border-slate-800/90 bg-slate-900/60 px-4 py-3">
+            <div className="text-[10px] uppercase tracking-wider text-slate-400">Tx Volume</div>
+            <div className="mt-0.5 text-base font-bold tabular-nums text-white">
+              {formatCurrency(totalTransactionVolume)}
+            </div>
+            <div className="text-[10px] text-slate-500">{transactions.length} transactions</div>
+          </div>
+          <div className="rounded-2xl border border-slate-800/90 bg-slate-900/60 px-4 py-3">
+            <div className="text-[10px] uppercase tracking-wider text-slate-400">Suspicious</div>
+            <div className="mt-0.5 text-lg font-bold tabular-nums text-amber-300">
+              {suspiciousAccountsCount}
+            </div>
+            <div className="text-[10px] text-slate-500">
+              {mlStatus?.mlAlerts?.length || 0} ML alerts
+            </div>
+          </div>
           <div className="rounded-2xl border border-slate-800/90 bg-slate-900/60 px-4 py-3">
             <div className="text-[10px] uppercase tracking-wider text-slate-400">Active Cases</div>
             <div className="mt-0.5 text-lg font-bold tabular-nums text-white">{priorityQueue.length}</div>
@@ -166,7 +209,7 @@ export default function InvestigatorDashboard({
           </div>
           <div className="rounded-2xl border border-slate-800/90 bg-slate-900/60 px-4 py-3">
             <div className="text-[10px] uppercase tracking-wider text-slate-400">Total At Risk</div>
-            <div className="mt-0.5 text-lg font-bold tabular-nums text-amber-300">{formatCurrency(totalAtRisk)}</div>
+            <div className="mt-0.5 text-base font-bold tabular-nums text-amber-300">{formatCurrency(totalAtRisk)}</div>
           </div>
           <div className="rounded-2xl border border-slate-800/90 bg-slate-900/60 px-4 py-3">
             <div className="text-[10px] uppercase tracking-wider text-slate-400">Pending Notices</div>
@@ -175,18 +218,104 @@ export default function InvestigatorDashboard({
         </div>
 
         {activeTab === 'queue' && (
-          <PriorityQueue
-            queue={priorityQueue}
-            selectedCaseId={selectedFinding?.caseId}
-            newAlertCaseIds={newAlertCaseIds}
-            mlStatus={mlStatus}
-            onSelectCase={(caseId) => {
-              setSelectedCaseId(caseId);
-              onRecordAudit?.({ action: 'CASE_OPENED', targetId: caseId });
-            }}
-            onOpenEvidence={(caseId) => openCaseTab(caseId, 'evidence')}
-            onOpenReport={(caseId) => openCaseTab(caseId, 'report')}
-            onUpdateCaseStatus={onUpdateCaseStatus}
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-slate-800/90 bg-slate-900/60 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ArrowLeftRight className="h-4 w-4 text-cyan-400" />
+                  <h2 className="text-xs font-semibold text-white">
+                    {liveTransactions.length > 0
+                      ? `Recent Live Customer & Ledger Transfers (${liveTransactions.length} new)`
+                      : 'Recent Shared Ledger Transactions'}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('transactions')}
+                  className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-medium text-cyan-200 hover:bg-cyan-500/25"
+                >
+                  View All Transactions ({transactions.length})
+                </button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-800 text-slate-400">
+                    <tr>
+                      <th className="py-1.5 pr-3">Tx ID</th>
+                      <th className="py-1.5 pr-3">Sender → Receiver</th>
+                      <th className="py-1.5 pr-3 text-right">Amount</th>
+                      <th className="py-1.5 pr-3">Channel</th>
+                      <th className="py-1.5 pr-3">Status</th>
+                      <th className="py-1.5">Timestamp</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {recentFeedPreview.map((tx) => {
+                      const txId = tx.txId ?? tx.id;
+                      const isLive = !BASELINE_LEDGER_TX_IDS.has(txId);
+                      return (
+                        <tr key={txId} className={isLive ? 'bg-cyan-500/5' : ''}>
+                          <td className="py-2 pr-3 font-mono font-semibold text-cyan-300 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1.5">
+                              {txId}
+                              {isLive && (
+                                <span className="inline-flex items-center gap-0.5 rounded-full border border-emerald-400/50 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                                  <Sparkles className="h-2.5 w-2.5" /> LIVE
+                                </span>
+                              )}
+                            </span>
+                          </td>
+                          <td className="py-2 pr-3 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1.5">
+                              <MaskedAccountTag accountId={tx.from} />
+                              <ArrowRight className="h-3 w-3 text-slate-500" />
+                              <MaskedAccountTag accountId={tx.to} />
+                            </span>
+                          </td>
+                          <td className="py-2 pr-3 text-right font-mono font-semibold tabular-nums text-white whitespace-nowrap">
+                            {formatCurrency(tx.amount)}
+                          </td>
+                          <td className="py-2 pr-3 font-mono text-[11px] text-slate-300 whitespace-nowrap">
+                            {tx.channel}
+                          </td>
+                          <td className="py-2 pr-3 whitespace-nowrap">
+                            <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-emerald-300">
+                              {tx.status ?? 'settled'}
+                            </span>
+                          </td>
+                          <td className="py-2 font-mono text-[11px] text-slate-400 whitespace-nowrap">
+                            {String(tx.timestamp || '').replace('T', ' ').slice(0, 19)}Z
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <PriorityQueue
+              queue={priorityQueue}
+              selectedCaseId={selectedFinding?.caseId}
+              newAlertCaseIds={newAlertCaseIds}
+              mlStatus={mlStatus}
+              onSelectCase={(caseId) => {
+                setSelectedCaseId(caseId);
+                onRecordAudit?.({ action: 'CASE_OPENED', targetId: caseId });
+              }}
+              onOpenEvidence={(caseId) => openCaseTab(caseId, 'evidence')}
+              onOpenReport={(caseId) => openCaseTab(caseId, 'report')}
+              onUpdateCaseStatus={onUpdateCaseStatus}
+            />
+          </div>
+        )}
+
+        {activeTab === 'transactions' && (
+          <TransactionLedgerView
+            transactions={transactions}
+            findings={findings}
+            baselineTxIds={BASELINE_LEDGER_TX_IDS}
+            onOpenCaseEvidence={(caseId) => openCaseTab(caseId, 'evidence')}
           />
         )}
 
