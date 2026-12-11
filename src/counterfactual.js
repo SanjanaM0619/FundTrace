@@ -29,12 +29,29 @@ function accountOpening(account, transactions) {
   return account.balance - net;
 }
 
+function validateBasicTransaction(t) {
+  if (!t || typeof t !== 'object') {
+    return 'Transaction must be an object.';
+  }
+  if (typeof t.id !== 'string' || !t.id) {
+    return 'Transaction is missing a valid string id.';
+  }
+  if (typeof t.from !== 'string' || !t.from || typeof t.to !== 'string' || !t.to) {
+    return `Transaction ${t.id} has invalid endpoints.`;
+  }
+  if (typeof t.amount !== 'number' || !Number.isFinite(t.amount) || t.amount <= 0) {
+    return `Invalid or non-positive amount (${t.amount}) on transaction ${t.id}.`;
+  }
+  if (typeof t.timestamp !== 'string' || !Number.isFinite(ts(t))) {
+    return `Invalid timestamp on transaction ${t.id}.`;
+  }
+  return null;
+}
+
 /**
  * Validate a modified dataset against realism & conservation invariants:
- *  - No negative/non-finite transaction amounts or negative balances
- *  - No overdrafts on accounts touched by the modification
- *  - Timestamps valid and strictly ordered by (timestamp, id)
- *  - Total system money conserved (sum of balances and sum of derived openings unchanged)
+ *  - Validates basic transaction fields (id, endpoints, positive finite amount, valid timestamp) on ALL records (including pending, rejected, and self-transfers)
+ *  - Applies chronological, conservation, opening-balance, and overdraft checks strictly to settled non-self transactions (matching TimeGraph, Freeze, and detect())
  *
  * @param {{ accounts: object[], transactions: object[] }} orig
  * @param {{ accounts: object[], transactions: object[] }} mod
@@ -42,27 +59,37 @@ function accountOpening(account, transactions) {
  * @returns {{ valid: boolean, reason: string | null }}
  */
 export function validateDatasetChange(orig, mod, options = {}) {
+  if (!orig || !mod || !Array.isArray(orig.accounts) || !Array.isArray(mod.accounts)) {
+    return { valid: false, reason: 'Original and modified datasets must provide accounts arrays.' };
+  }
   const checkOrder = options.checkOrder ?? true;
+  const origAll = Array.isArray(orig.transactions) ? orig.transactions : [];
+  const modAll = Array.isArray(mod.transactions) ? mod.transactions : [];
 
-  for (const t of mod.transactions) {
-    if (!Number.isFinite(t.amount) || t.amount <= 0) {
-      return { valid: false, reason: `Invalid or non-positive amount (${t.amount}) on transaction ${t.id}.` };
-    }
-    if (!Number.isFinite(ts(t))) {
-      return { valid: false, reason: `Invalid timestamp on transaction ${t.id}.` };
+  // Basic structural/value validation applies to ALL records (including pending, rejected, and self-transfers).
+  for (const t of modAll) {
+    const err = validateBasicTransaction(t);
+    if (err) {
+      return { valid: false, reason: err };
     }
   }
 
   for (const a of mod.accounts) {
+    if (!a || typeof a !== 'object' || typeof a.id !== 'string' || !a.id) {
+      return { valid: false, reason: 'Invalid account record.' };
+    }
     if (!Number.isFinite(a.balance) || a.balance < 0) {
       return { valid: false, reason: `Overdraft / negative balance (${a.balance}) on account ${a.id}.` };
     }
   }
 
+  const origValid = origAll.filter(isSettledNonSelf);
+  const modValid = modAll.filter(isSettledNonSelf);
+
   if (checkOrder) {
-    for (let i = 1; i < mod.transactions.length; i++) {
-      const prev = mod.transactions[i - 1];
-      const curr = mod.transactions[i];
+    for (let i = 1; i < modValid.length; i++) {
+      const prev = modValid[i - 1];
+      const curr = modValid[i];
       if (byTsId(prev, curr) > 0) {
         return {
           valid: false,
@@ -72,7 +99,7 @@ export function validateDatasetChange(orig, mod, options = {}) {
     }
   }
 
-  // Conservation check: sum of balances (and sum of derived opening balances) must match original.
+  // Conservation check: sum of balances (and sum of derived opening balances over settled non-self txs) must match original.
   const origTotalBal = orig.accounts.reduce((s, a) => s + a.balance, 0);
   const modTotalBal = mod.accounts.reduce((s, a) => s + a.balance, 0);
   if (Math.abs(origTotalBal - modTotalBal) > 1e-6) {
@@ -87,8 +114,8 @@ export function validateDatasetChange(orig, mod, options = {}) {
   for (const id of Object.keys(modById)) {
     const oAcc = origById[id];
     if (!oAcc) continue;
-    const oOpen = accountOpening(oAcc, orig.transactions);
-    const mOpen = accountOpening(modById[id], mod.transactions);
+    const oOpen = accountOpening(oAcc, origValid);
+    const mOpen = accountOpening(modById[id], modValid);
     if (Math.abs(oOpen - mOpen) > 1e-6) {
       return {
         valid: false,
@@ -97,14 +124,14 @@ export function validateDatasetChange(orig, mod, options = {}) {
     }
   }
 
-  // Overdraft check: any account whose ledger changed must never dip below 0 if it did not start negative.
+  // Overdraft check: any account whose settled ledger changed must never dip below 0 if it did not start negative.
   const touched = options.touchedAccounts || new Set(mod.accounts.map(a => a.id));
   for (const id of touched) {
     const acc = modById[id];
     const oAcc = origById[id];
     if (!acc) continue;
-    const oMine = orig.transactions.filter(t => t.from === id || t.to === id);
-    const mMine = mod.transactions.filter(t => t.from === id || t.to === id);
+    const oMine = origValid.filter(t => t.from === id || t.to === id);
+    const mMine = modValid.filter(t => t.from === id || t.to === id);
     const oL = oAcc ? ledgerFor(id, oAcc.balance, oMine, new Set()) : null;
     const mL = ledgerFor(id, acc.balance, mMine, new Set());
     if (oL && oL.opening >= 0 && mL.opening < 0) {
@@ -152,6 +179,26 @@ function adjustBalancesForTxDelta(mod, fromId, toId, delta) {
  */
 export function evaluateCounterfactual(alert, dataset, spec) {
   const alertId = alert?.id ?? 'unknown';
+  if (!dataset || !Array.isArray(dataset.accounts) || !Array.isArray(dataset.transactions)) {
+    return {
+      alertId,
+      change: spec?.label || spec?.kind || 'Invalid dataset',
+      accepted: false,
+      stillFires: null,
+      explanation: 'Rejected: dataset must contain accounts and transactions arrays.',
+      modifiedDataset: null,
+    };
+  }
+  if (!spec || typeof spec !== 'object') {
+    return {
+      alertId,
+      change: 'Invalid change',
+      accepted: false,
+      stillFires: null,
+      explanation: 'Rejected: counterfactual change spec is required.',
+      modifiedDataset: null,
+    };
+  }
   const mod = cloneDataset(dataset);
   const touched = new Set();
   let checkOrder = true;
@@ -159,13 +206,15 @@ export function evaluateCounterfactual(alert, dataset, spec) {
   if (spec.kind === 'setAmount') {
     const t = mod.transactions.find(x => x.id === spec.txId);
     if (!t) {
-      return { alertId, change: spec.label || `Set ${spec.txId}`, accepted: false, stillFires: null, explanation: `Rejected: transaction ${spec.txId} not found.` };
+      return { alertId, change: spec.label || `Set ${spec.txId}`, accepted: false, stillFires: null, explanation: `Rejected: transaction ${spec.txId} not found.`, modifiedDataset: null };
     }
     const delta = spec.amount - t.amount;
     t.amount = spec.amount;
-    touched.add(t.from);
-    touched.add(t.to);
-    if (spec.conserve !== false) adjustBalancesForTxDelta(mod, t.from, t.to, delta);
+    if (isSettledNonSelf(t)) {
+      touched.add(t.from);
+      touched.add(t.to);
+      if (spec.conserve !== false) adjustBalancesForTxDelta(mod, t.from, t.to, delta);
+    }
   } else if (spec.kind === 'scaleTransactions') {
     for (const txId of spec.txIds) {
       const t = mod.transactions.find(x => x.id === txId);
@@ -173,9 +222,11 @@ export function evaluateCounterfactual(alert, dataset, spec) {
       const newAmt = Math.round(t.amount * spec.factor);
       const delta = newAmt - t.amount;
       t.amount = newAmt;
-      touched.add(t.from);
-      touched.add(t.to);
-      adjustBalancesForTxDelta(mod, t.from, t.to, delta);
+      if (isSettledNonSelf(t)) {
+        touched.add(t.from);
+        touched.add(t.to);
+        if (spec.conserve !== false) adjustBalancesForTxDelta(mod, t.from, t.to, delta);
+      }
     }
   } else if (spec.kind === 'consolidateSubLimit') {
     // Merge groups of `groupSize` sub-limit transfers to the same recipient (or across same sender) into larger transfers >= 50k.
@@ -258,10 +309,23 @@ export function evaluateCounterfactual(alert, dataset, spec) {
       accepted: false,
       stillFires: null,
       explanation: `Rejected (${check.reason})`,
+      modifiedDataset: null,
     };
   }
 
-  const R = detect({ accounts: mod.accounts, transactions: mod.transactions.filter(isSettledNonSelf).sort(byTsId) });
+  const modValid = mod.transactions.filter(isSettledNonSelf).sort(byTsId);
+  if (modValid.length === 0) {
+    return {
+      alertId,
+      change: spec.label,
+      accepted: true,
+      stillFires: false,
+      explanation: `${spec.label}: no settled non-self transactions remain, so ${alert?.rule || 'rule'} does not fire.`,
+      modifiedDataset: cloneDataset(mod),
+    };
+  }
+
+  const R = detect({ accounts: mod.accounts, transactions: modValid });
   const stillFires = sameAlertFires(alert, R.flags);
   return {
     alertId,
@@ -271,6 +335,7 @@ export function evaluateCounterfactual(alert, dataset, spec) {
     explanation: stillFires
       ? `${spec.label}: ${alert.rule} still fires on ${alert.accounts.join(', ')}.`
       : `${spec.label}: ${alert.rule} no longer fires on ${alert.accounts.join(', ')}.`,
+    modifiedDataset: cloneDataset(mod),
   };
 }
 
@@ -414,5 +479,11 @@ export function counterfactuals(alert, dataset) {
   return specs
     .map(spec => evaluateCounterfactual(alert, dataset, spec))
     .filter(res => res.accepted)
-    .map(({ alertId, change, stillFires, explanation }) => ({ alertId, change, stillFires, explanation }));
+    .map(({ alertId, change, stillFires, explanation, modifiedDataset }) => ({
+      alertId,
+      change,
+      stillFires,
+      explanation,
+      modifiedDataset,
+    }));
 }
