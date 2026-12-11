@@ -16,9 +16,15 @@ export default function ReportView({
 }) {
   const report = useMemo(() => {
     if (!finding) return null;
-    const account = accounts.find((a) => a.accountId === finding.accountId) || null;
-    const envelope = getAttributionEnvelope(finding.caseId, accounts, transactions, finding);
-    const minFreezeSet = getMinimumFreezeSet(finding.caseId, accounts, transactions, finding);
+    const account = accounts.find((a) => (a.accountId ?? a.id) === finding.accountId) || null;
+    const envelope = getAttributionEnvelope(finding.caseId, accounts, transactions, finding, {
+      ledger: finding.ledger,
+      trailIds: finding.globalTrailIds ?? finding.evidenceTxIds,
+      simulatedTime
+    });
+    const minFreezeSet = getMinimumFreezeSet(finding.caseId, accounts, transactions, finding, {
+      trailIds: finding.trailIds ?? finding.evidenceTxIds
+    });
     return generateInvestigationReport({
       finding,
       account,
@@ -164,9 +170,13 @@ export default function ReportView({
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-1">
             <div className="font-semibold text-rose-300">Uncertainty</div>
-            <ul className="list-disc pl-4 text-slate-300 space-y-0.5">
-              {report.uncertainty.map((u, idx) => <li key={idx}>{u}</li>)}
-            </ul>
+            {report.uncertainty.length > 0 ? (
+              <ul className="list-disc pl-4 text-slate-300 space-y-0.5">
+                {report.uncertainty.map((u, idx) => <li key={idx}>{u}</li>)}
+              </ul>
+            ) : (
+              <p className="text-slate-500">None flagged.</p>
+            )}
           </div>
           <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-3 space-y-1">
             <div className="font-semibold text-cyan-200">Suggested Actions</div>

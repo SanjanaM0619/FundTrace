@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import accounts from '../sample_data/accounts.json';
 import transactions from '../sample_data/transactions.json';
 import findings from '../sample_data/detection_results.json';
+import sharedData from '../src/data/data.json';
+import { runDetectionIntegration } from '../src/integration/detectionAdapter.js';
 import { getAttributionEnvelope, getMinimumFreezeSet } from '../src/integration/attributionAdapter.js';
 import { formatReportAsMarkdown, generateInvestigationReport } from '../src/report.js';
 
@@ -36,5 +38,38 @@ describe('Investigation Report (F5)', () => {
     expect(md).toContain('Observed Facts');
     expect(md).toContain('Model Outputs');
     expect(md).toContain('Unresolved Uncertainty');
+  });
+
+  it('generates report cleanly from real detect.js + Person 1 envelope() object policies', () => {
+    const det = runDetectionIntegration({
+      accounts: sharedData.accounts,
+      transactions: sharedData.transactions
+    });
+    const finding = det.findings[0];
+    const account = sharedData.accounts.find((a) => a.id === finding.accountId);
+    const envelope = getAttributionEnvelope(finding.caseId, sharedData.accounts, sharedData.transactions, finding, {
+      ledger: finding.ledger,
+      trailIds: finding.globalTrailIds,
+      simulatedTime: '2026-11-20T21:25:00Z'
+    });
+    const minFreezeSet = getMinimumFreezeSet(finding.caseId, sharedData.accounts, sharedData.transactions, finding, {
+      trailIds: finding.trailIds
+    });
+
+    const report = generateInvestigationReport({
+      finding,
+      account,
+      transactions: sharedData.transactions,
+      envelope,
+      minFreezeSet,
+      notices: [],
+      simulatedTime: '2026-11-20T21:25:00Z'
+    });
+
+    expect(report.reportId).toBe(`RPT-${finding.caseId}`);
+    expect(Array.isArray(report.attributionResults.policies)).toBe(true);
+    expect(report.observedFacts.transactionEvidence.length).toBeGreaterThan(0);
+    expect(report.suggestedActions.length).toBeGreaterThan(0);
+    expect(formatReportAsMarkdown(report)).toContain(`# Investigation Report: ${finding.caseId}`);
   });
 });

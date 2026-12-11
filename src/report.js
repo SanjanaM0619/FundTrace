@@ -1,4 +1,4 @@
-import { getTypologyLabel, maskAccountId, formatCurrency } from './utils/typology.js';
+import { getTypologyLabel, maskAccountId, formatCurrency, resolveTypology } from './utils/typology.js';
 
 /**
  * F5 – Deterministic Investigation Report generator (no LLM narratives).
@@ -56,7 +56,7 @@ export function generateInvestigationReport({
 
   // Deterministic, rule-mapped suggested actions (no LLM)
   const suggestedActions = [];
-  const reasonSet = new Set(finding.reasons || []);
+  const reasonSet = new Set((finding.reasons || []).map((r) => resolveTypology(r).id));
   const provable = Number(envelope?.bands?.provable ?? envelope?.min ?? 0);
   const contested = Number(envelope?.bands?.contested ?? 0);
 
@@ -139,7 +139,9 @@ export function generateInvestigationReport({
           max: envelope.max,
           balance: envelope.balance,
           bands: { ...envelope.bands },
-          policies: [...(envelope.policies || [])],
+          policies: Array.isArray(envelope.policies)
+            ? [...envelope.policies]
+            : Object.entries(envelope.policies || {}).map(([policy, amt]) => `${policy}: ${formatCurrency(amt)}`),
           minFreezeSet: minFreezeSet || null
         }
       : null,
