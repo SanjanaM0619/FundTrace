@@ -23,21 +23,33 @@ export default function BankInbox({
   const [notesByNotice, setNotesByNotice] = useState({});
 
   const bankOptions = useMemo(() => {
-    const names = new Set();
+    const counts = new Map();
     for (const n of notices) {
-      const label = n.toBank ?? n.bankName ?? n.branch;
-      if (label) names.add(label);
-      if (n.fromBank) names.add(n.fromBank);
+      const target = n.toBank ?? n.bankName ?? n.branch;
+      if (target) counts.set(target, (counts.get(target) || 0) + 1);
+      if (n.fromBank && n.fromBank !== target) {
+        counts.set(n.fromBank, (counts.get(n.fromBank) || 0) + 1);
+      }
     }
-    return ['ALL', ...Array.from(names).sort()];
+    return [
+      { name: 'ALL', count: notices.length },
+      ...Array.from(counts.keys())
+        .sort()
+        .map((name) => ({ name, count: counts.get(name) }))
+    ];
   }, [notices]);
 
   const filteredNotices = useMemo(() => {
-    if (actingBank === 'ALL' || viewSide === 'all') return notices;
+    if (actingBank === 'ALL') return notices;
     if (viewSide === 'receiving') {
       return notices.filter((n) => (n.toBank ?? n.bankName ?? n.branch) === actingBank);
     }
-    return notices.filter((n) => n.fromBank === actingBank);
+    if (viewSide === 'sending') {
+      return notices.filter((n) => n.fromBank === actingBank);
+    }
+    return notices.filter(
+      (n) => (n.toBank ?? n.bankName ?? n.branch) === actingBank || n.fromBank === actingBank
+    );
   }, [notices, actingBank, viewSide]);
 
   function handleAction(notice, action) {
@@ -68,8 +80,8 @@ export default function BankInbox({
               className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100"
             >
               {bankOptions.map((b) => (
-                <option key={b} value={b}>
-                  {b === 'ALL' ? 'All Banks / Branches' : b}
+                <option key={b.name} value={b.name}>
+                  {b.name === 'ALL' ? `All Banks / Branches (${b.count})` : `${b.name} (${b.count})`}
                 </option>
               ))}
             </select>
@@ -102,6 +114,27 @@ export default function BankInbox({
           <PlusCircle className="h-3.5 w-3.5" />
           Follow-Up Notice
         </button>
+      </div>
+
+      {/* Clickable Branch / Bank Quick Filter Pills */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {bankOptions.map((b) => {
+          const isSelected = actingBank === b.name;
+          return (
+            <button
+              key={b.name}
+              type="button"
+              onClick={() => setActingBank(b.name)}
+              className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+                isSelected
+                  ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                  : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+              }`}
+            >
+              {b.name === 'ALL' ? 'All' : b.name} ({b.count})
+            </button>
+          );
+        })}
       </div>
 
       {newNoticeAlert && (
@@ -160,10 +193,30 @@ export default function BankInbox({
                 <div className="text-slate-300">
                   {notice.fromBank ? (
                     <>
-                      <strong>{notice.fromBank}</strong> → <strong>{notice.toBank ?? notice.bankName ?? 'Target'}</strong>
+                      <button
+                        type="button"
+                        onClick={() => setActingBank(notice.fromBank)}
+                        className="font-semibold text-white hover:text-cyan-300 underline decoration-slate-600"
+                      >
+                        {notice.fromBank}
+                      </button>{' '}
+                      →{' '}
+                      <button
+                        type="button"
+                        onClick={() => setActingBank(notice.toBank ?? notice.bankName ?? notice.branch ?? 'ALL')}
+                        className="font-semibold text-white hover:text-cyan-300 underline decoration-slate-600"
+                      >
+                        {notice.toBank ?? notice.bankName ?? notice.branch ?? 'Target'}
+                      </button>
                     </>
                   ) : (
-                    <strong>{notice.bankName || notice.bankId || notice.branch || 'Inter-Bank Target'}</strong>
+                    <button
+                      type="button"
+                      onClick={() => setActingBank(notice.bankName || notice.bankId || notice.branch || 'ALL')}
+                      className="font-semibold text-cyan-200 hover:text-cyan-100 underline decoration-cyan-500/40"
+                    >
+                      {notice.bankName || notice.bankId || notice.branch || 'Inter-Bank Target'}
+                    </button>
                   )}
                   {' • '}
                   <MaskedAccountTag accountId={notice.toAccount ?? notice.accountId} />
