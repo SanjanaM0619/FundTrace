@@ -1,8 +1,13 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import cytoscape from 'cytoscape';
 import data from './data/data.json';
+import scores from './data/scores.json';
+import mlResults from '../ml/results.json';
+import gymResults from '../ml/gym-results.json';
 import {CONFIG,detect,groupCases,headlineTotals,inr,narrate,reconcileHolds,stoppableAt} from './detect.js';
 import {HOP_MS,minuteOf,passThroughAt,stepIndexAt} from './replay.js';
+import {runGym} from './gym.js';
+import {counterfactuals} from './counterfactual.js';
 
 const ts=x=>new Date(x.timestamp).getTime();
 const clock=m=>m>=1440?'24:00':String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
@@ -10,7 +15,7 @@ const COL={high:'#fb7185',med:'#fbbf24',low:'#2dd4bf'};
 // Card: className lets a card stretch (flex-1 min-h-0) so the graph can fill the left column.
 const Card=({t,children,className=''})=><section className={'flex min-h-0 flex-col rounded-xl border border-[#25304f] bg-[#121a30] p-3 '+className}><h2 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">{t}</h2>{children}</section>;
 const Btn=p=><button {...p} className="rounded-md bg-teal-400 text-slate-900 px-3 py-1.5 text-sm font-medium hover:bg-teal-300 disabled:opacity-40 disabled:hover:bg-teal-400"/>;
-const TABS=[['summary','Summary'],['why','Why flagged'],['hold','Hold'],['story','Narrative'],['rank','Ranking'],['acct','Account']];   // right-hand column of the one-screen case view
+const TABS=[['summary','Summary'],['why','Why flagged'],['hold','Hold'],['story','Narrative'],['rank','Ranking'],['acct','Account'],['gym','Fraud Gym']];   // right-hand column of the one-screen case view
 
 export default function App(){
   const R=useMemo(()=>detect(data),[]);                       // all results computed from data.json
@@ -21,6 +26,8 @@ export default function App(){
   const [min,setMin]=useState(1440),[sel,setSel]=useState(null),[ri,setRi]=useState(-1);
   const [caseSel,setCaseSel]=useState(null);                      // FEATURE 3: selected case id (null = "All cases")
   const [tab,setTab]=useState('summary');                         // active tab of the right-hand column
+  const [cfOpen,setCfOpen]=useState({});                          // Stage 4: expanded counterfactuals per flag id
+  const [gymRun,setGymRun]=useState(()=>({type:'A',seed:101,variant:'before',res:runGym({type:'A',seed:101,variant:'before'})}));
   // REPLAY STATE. mode: 'idle' (no replay) | 'playing' | 'paused' | 'done' (reached the last step). `run` is bumped on every start/restart/reset/stop
   // so the timer effect below is always torn down and rebuilt, i.e. two timers can never run at once.
   const [mode,setMode]=useState('idle'),[run,setRun]=useState(0);
@@ -136,8 +143,23 @@ export default function App(){
 
   const whyTab=<div className="space-y-2 text-sm">
       <div className="flex items-center justify-between text-xs text-slate-400"><span>{sel?'Why flagged: '+sel:'Why flagged ('+(C?C.id:'all rules')+')'}</span>{sel&&<button onClick={()=>setSel(null)} className="rounded bg-[#1b2542] px-2 py-0.5 hover:bg-[#25304f]">Clear account ✕</button>}</div>
-      {why.length?why.map(f=><div key={f.id} className="rounded-lg bg-[#1b2542] p-2"><b className="text-amber-300">{f.rule}</b> <span className="text-xs text-slate-400">{f.accounts.join(', ')}</span>
-        <div>{f.why}</div><div className="mt-1 flex flex-wrap gap-1 text-xs text-slate-400">{Object.entries(f.nums).map(([k,v])=><span key={k} className="rounded bg-[#121a30] px-1.5 py-0.5">{k}: {typeof v==='number'?v.toLocaleString('en-IN'):v}</span>)}</div></div>):<p className="text-slate-500">No rules fired for this account.</p>}</div>;
+      {why.length?why.map(f=>{
+        const open=!!cfOpen[f.id],cfs=open?counterfactuals(f,data):[];
+        return <div key={f.id} className="rounded-lg bg-[#1b2542] p-2">
+          <div className="flex items-center justify-between gap-2"><div><b className="text-amber-300">{f.rule}</b> <span className="text-xs text-slate-400">{f.accounts.join(', ')}</span></div>
+            <button onClick={()=>setCfOpen(p=>({...p,[f.id]:!p[f.id]}))} className="rounded border border-[#25304f] bg-[#121a30] px-2 py-0.5 text-[11px] text-teal-300 hover:bg-[#25304f]">{open?'Hide counterfactuals':'What-if?'}</button></div>
+          <div>{f.why}</div>
+          <div className="mt-1 flex flex-wrap gap-1 text-xs text-slate-400">{Object.entries(f.nums).map(([k,v])=><span key={k} className="rounded bg-[#121a30] px-1.5 py-0.5">{k}: {typeof v==='number'?v.toLocaleString('en-IN'):v}</span>)}</div>
+          {open&&<div className="mt-2 space-y-1 border-t border-[#25304f] pt-1.5 text-xs">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Counterfactuals (single valid change)</div>
+            {cfs.length?cfs.map((c,idx)=><div key={idx} className="rounded bg-[#121a30] p-1.5">
+              <div className="flex items-center justify-between gap-2"><span className="text-slate-200">{c.change}</span>
+                <span className={'shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold '+(c.stillFires?'bg-amber-500/20 text-amber-300':'bg-emerald-500/20 text-emerald-300')}>{c.stillFires?'Still fires':'Alert turns OFF'}</span></div>
+              <div className="mt-0.5 text-[11px] text-slate-400">{c.explanation}</div></div>)
+              :<div className="text-slate-500">No valid single-input counterfactual generated for this rule.</div>}
+          </div>}
+        </div>;
+      }):<p className="text-slate-500">No rules fired for this account.</p>}</div>;
 
   const holdTab=<div>
       <div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="text-slate-500"><tr>{['Account','Trail inbound','Balance','Fraud-linked','Recommended hold','Status','Legit untouched'].map(h=><th key={h} className="py-1 pr-2 font-medium">{h}</th>)}</tr></thead>
@@ -166,11 +188,50 @@ export default function App(){
           <td>{r.pct==null?'—':Math.round(r.pct*100)+'%'}</td></tr>)}</tbody></table></div>
       <p className="mt-2 text-xs text-slate-500">Per account: remaining fraud money = clamp(fraud in − fraud out, 0, current balance), using fraud-trail credits/debits up to the scrubber time. Stoppable = sum over the case's accounts. Already moved out = fraud-trail debits leaving the case + fraud money that arrived, was not forwarded on the trail and is no longer in the account. % stoppable = stoppable ÷ (stoppable + already moved out). Move the scrubber or press Replay to watch it change.</p></div>;
 
-  const acctTab=acct?<div className="text-sm"><b>{acct.id} · {acct.name}</b><div className="text-slate-400">{acct.branch} · {acct.status} · last active {acct.lastActiveDate}</div>
+  const mlVal=acct?scores[acct.id]:null;
+  const acctTab=acct?<div className="text-sm"><b>{acct.id} · {acct.name}</b><div className="text-slate-400">{acct.bank||'Canara Bank'} · {acct.branch} · {acct.status} · last active {acct.lastActiveDate}</div>
       <div>Declared income {inr(acct.declaredMonthlyIncome)}/mo · Balance {inr(acct.balance)}</div>
+      {mlVal!=null&&<div className="mt-2 rounded-lg border border-[#25304f] bg-[#1b2542] p-2 text-xs">
+        <div className="flex items-center justify-between"><span className="font-semibold text-slate-200">Isolation Forest Anomaly Score</span><b className={mlVal>=0.6688?'text-rose-300':'text-teal-300'}>{mlVal.toFixed(4)} / 1.00</b></div>
+        <div className="mt-1 h-1.5 overflow-hidden rounded bg-[#0a0f1f]"><div className="h-full bg-teal-400" style={{width:Math.round(mlVal*100)+'%'}}/></div>
+        <div className="mt-1 text-[11px] text-slate-400">ML score as of initial data (synthetic, static snapshot — does not update live).</div>
+      </div>}
       <div className="mt-2 text-xs">{myTx.map(x=><div key={x.id} className={'flex justify-between border-t border-[#25304f] py-0.5 '+(R.trailIds.has(x.id)?'text-rose-300':'')}><span>{x.timestamp.slice(5,16).replace('T',' ')}</span><span>{x.from===sel?'→ '+x.to:'← '+x.from}</span><span>{inr(x.amount)} {x.channel}</span></div>)}</div></div>
     :<p className="text-sm text-slate-500">Click any node in the graph (or a row in the hold table).</p>;
-  const tabBody={summary,why:whyTab,hold:holdTab,story:storyTab,rank:rankTab,acct:acctTab}[tab];
+
+  const triggerGym=(type,seed,variant)=>setGymRun({type,seed,variant,res:runGym({type,seed,variant})});
+  const gymTab=<div className="space-y-3 text-xs">
+      <div className="rounded-lg border border-[#25304f] bg-[#1b2542] p-2.5">
+        <div className="mb-1.5 flex items-center justify-between"><b className="text-sm text-teal-300">Live Fraud Gym Runner</b><span className="text-[11px] text-amber-300">Unseen seeds 101+ · synthetic</span></div>
+        <div className="flex flex-wrap gap-1.5">
+          {[['A',101,'before','A: Original (seed 101)'],['A',101,'after','A: Split Evasion (seed 101)'],['B',102,'before','B: Original (seed 102)'],['B',102,'after','B: Extra Hop Evasion (seed 102)']].map(([t,s,v,lbl])=>
+            <button key={lbl} onClick={()=>triggerGym(t,s,v)} className={'rounded border px-2 py-1 '+(gymRun.type===t&&gymRun.seed===s&&gymRun.variant===v?'border-teal-400 bg-teal-400/20 text-teal-200':'border-[#25304f] bg-[#121a30] text-slate-300 hover:bg-[#25304f]')}>{lbl}</button>)}
+        </div>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <span className={'rounded px-2 py-0.5 font-semibold '+(gymRun.res.detectedByRules?'bg-emerald-500/20 text-emerald-300':'bg-rose-500/20 text-rose-300')}>Rules detected: {String(gymRun.res.detectedByRules)}</span>
+          <span className={'rounded px-2 py-0.5 font-semibold '+(gymRun.res.detectedByModel?'bg-emerald-500/20 text-emerald-300':'bg-rose-500/20 text-rose-300')}>Model detected: {String(gymRun.res.detectedByModel)}</span>
+        </div>
+        <div className="mt-1.5 rounded bg-[#0a0f1f] p-2 font-mono text-[11px] text-slate-300">{gymRun.res.notes}</div>
+      </div>
+
+      <div>
+        <div className="mb-1 font-semibold uppercase tracking-wide text-slate-400">Evasion Before / After (Seeds 101–106)</div>
+        <div className="overflow-x-auto"><table className="w-full text-left"><thead className="text-slate-500"><tr>{['Scenario','Phase','Rules R/P (FP)','Model R/P (FP)'].map(h=><th key={h} className="py-1 pr-2 font-medium">{h}</th>)}</tr></thead>
+          <tbody>{gymResults.scenarios.flatMap(s=>[
+            <tr key={s.scenario+'-b'} className="border-t border-[#25304f]"><td className="py-1 pr-2 font-medium text-slate-200">{s.scenario}</td><td className="pr-2 text-slate-400">Before</td><td className="pr-2">{s.before.rules.recall.toFixed(2)} / {s.before.rules.precision.toFixed(2)} ({s.before.rules.fp})</td><td>{s.before.model.recall.toFixed(2)} / {s.before.model.precision.toFixed(2)} ({s.before.model.fp})</td></tr>,
+            <tr key={s.scenario+'-a'} className="border-t border-[#25304f]/60"><td className="py-1 pr-2 text-slate-400">↳ Delta</td><td className="pr-2 text-amber-300">After</td><td className="pr-2 text-amber-200">{s.after.rules.recall.toFixed(2)} / {s.after.rules.precision.toFixed(2)} ({s.after.rules.fp})</td><td className="text-amber-200">{s.after.model.recall.toFixed(2)} / {s.after.model.precision.toFixed(2)} ({s.after.model.fp})</td></tr>
+          ])}</tbody></table></div>
+      </div>
+
+      <div>
+        <div className="mb-1 font-semibold uppercase tracking-wide text-slate-400">Offline ML Benchmark (Held-out Seeds 6–8, N=1500)</div>
+        <div className="overflow-x-auto"><table className="w-full text-left"><thead className="text-slate-500"><tr>{['Approach','PR-AUC','Recall@90','Prec@105'].map(h=><th key={h} className="py-1 pr-2 font-medium">{h}</th>)}</tr></thead>
+          <tbody>{[['Rules-only','rules_only'],['Model-only (IF)','model_only'],['Hybrid (0.85R+0.15ML)','hybrid']].map(([lbl,k])=>{const m=mlResults.eval_pooled_seeds_6_to_8[k];return <tr key={k} className="border-t border-[#25304f]"><td className="py-1 pr-2 font-medium text-slate-200">{lbl}</td><td className="pr-2 text-teal-300">{m.pr_auc.toFixed(4)}</td><td className="pr-2">{m.recall_at_k_pos.toFixed(4)}</td><td>{m.precision_at_capacity.toFixed(4)}</td></tr>})}</tbody></table></div>
+        <p className="mt-1 text-[11px] text-slate-500">{mlResults.note} {scores._note}</p>
+      </div>
+    </div>;
+
+  const tabBody={summary,why:whyTab,hold:holdTab,story:storyTab,rank:rankTab,acct:acctTab,gym:gymTab}[tab];
 
   // ITEM 1 layout: on lg screens the page is exactly one viewport tall (h-screen, no page scroll): header + headline strip on top, then
   // graph (left, large) with the scrubber under it, and the tabbed column on the right. Only the content INSIDE a tab scrolls if it is long.
