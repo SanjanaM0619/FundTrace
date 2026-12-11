@@ -55,10 +55,16 @@ test('Scenario A: Shared data.json runs cleanly across detect, timegraph, envelo
   assert.equal(noticesRes.totalRecommendedHold, totals.hold);
   assert.ok(noticesRes.notices.length > 0);
 
+  const scoresJson = JSON.parse(fs.readFileSync(new URL('../src/data/scores.json', import.meta.url), 'utf8'));
+  const expectedModelFlagged = Object.entries(scoresJson)
+    .filter(([, s]) => s >= 0.5)
+    .map(([id]) => id)
+    .sort();
   const gymRes = runGym({ accounts: data.accounts, transactions: data.transactions });
   assert.equal(gymRes.detectedByRules.flagCount, R.flags.length);
   assert.deepEqual(gymRes.detectedByRules.trailIds, [...R.trailIds].sort());
-  assert.deepEqual(gymRes.detectedByModel.flaggedAccounts, []);
+  assert.deepEqual(gymRes.detectedByModel.scores, scoresJson);
+  assert.deepEqual(gymRes.detectedByModel.flaggedAccounts, expectedModelFlagged);
 
   assert.equal(JSON.stringify(data), snapshotBefore);
 });

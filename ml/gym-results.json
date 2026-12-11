@@ -1,0 +1,434 @@
+{
+  "note": "All data is synthetic. Evaluated on unseen seeds (101+) never used in training (seeds 1-5) or evaluation (seeds 6-8).",
+  "scenarios": [
+    {
+      "scenario": "Scenario A: Split Large Transfer",
+      "seeds": [
+        101,
+        103,
+        105
+      ],
+      "sizePerSeed": 300,
+      "modelThreshold": 0.6688,
+      "before": {
+        "rules": {
+          "tp": 54,
+          "fp": 4,
+          "fn": 0,
+          "recall": 1,
+          "precision": 0.931
+        },
+        "model": {
+          "tp": 10,
+          "fp": 42,
+          "fn": 44,
+          "recall": 0.1852,
+          "precision": 0.1923
+        },
+        "targetRecallRules": 1,
+        "targetRecallModel": 0
+      },
+      "after": {
+        "rules": {
+          "tp": 51,
+          "fp": 4,
+          "fn": 3,
+          "recall": 0.9444,
+          "precision": 0.9273
+        },
+        "model": {
+          "tp": 10,
+          "fp": 43,
+          "fn": 44,
+          "recall": 0.1852,
+          "precision": 0.1887
+        },
+        "targetRecallRules": 0,
+        "targetRecallModel": 0
+      },
+      "delta": {
+        "rules": {
+          "recallChange": -0.0556,
+          "precisionChange": -0.0037,
+          "fpChange": 0
+        },
+        "model": {
+          "recallChange": 0,
+          "precisionChange": -0.0036,
+          "fpChange": 1
+        }
+      },
+      "cases": [
+        {
+          "seed": 101,
+          "targetAccountsBefore": [
+            "A196"
+          ],
+          "targetAccountsAfter": [
+            "A196"
+          ],
+          "conservation": {
+            "originalAmount": 189000,
+            "splitSum": 189000,
+            "conserved": true
+          },
+          "before": {
+            "rules": {
+              "tp": 18,
+              "fp": 2,
+              "fn": 0,
+              "recall": 1,
+              "precision": 0.9
+            },
+            "model": {
+              "tp": 4,
+              "fp": 9,
+              "fn": 14,
+              "recall": 0.2222,
+              "precision": 0.3077
+            },
+            "targetRulesHits": 1,
+            "targetModelHits": 0
+          },
+          "after": {
+            "rules": {
+              "tp": 17,
+              "fp": 2,
+              "fn": 1,
+              "recall": 0.9444,
+              "precision": 0.8947
+            },
+            "model": {
+              "tp": 4,
+              "fp": 9,
+              "fn": 14,
+              "recall": 0.2222,
+              "precision": 0.3077
+            },
+            "targetRulesHits": 0,
+            "targetModelHits": 0
+          }
+        },
+        {
+          "seed": 103,
+          "targetAccountsBefore": [
+            "A179"
+          ],
+          "targetAccountsAfter": [
+            "A179"
+          ],
+          "conservation": {
+            "originalAmount": 264000,
+            "splitSum": 264000,
+            "conserved": true
+          },
+          "before": {
+            "rules": {
+              "tp": 18,
+              "fp": 0,
+              "fn": 0,
+              "recall": 1,
+              "precision": 1
+            },
+            "model": {
+              "tp": 3,
+              "fp": 16,
+              "fn": 15,
+              "recall": 0.1667,
+              "precision": 0.1579
+            },
+            "targetRulesHits": 1,
+            "targetModelHits": 0
+          },
+          "after": {
+            "rules": {
+              "tp": 17,
+              "fp": 0,
+              "fn": 1,
+              "recall": 0.9444,
+              "precision": 1
+            },
+            "model": {
+              "tp": 3,
+              "fp": 17,
+              "fn": 15,
+              "recall": 0.1667,
+              "precision": 0.15
+            },
+            "targetRulesHits": 0,
+            "targetModelHits": 0
+          }
+        },
+        {
+          "seed": 105,
+          "targetAccountsBefore": [
+            "A029"
+          ],
+          "targetAccountsAfter": [
+            "A029"
+          ],
+          "conservation": {
+            "originalAmount": 218000,
+            "splitSum": 218000,
+            "conserved": true
+          },
+          "before": {
+            "rules": {
+              "tp": 18,
+              "fp": 2,
+              "fn": 0,
+              "recall": 1,
+              "precision": 0.9
+            },
+            "model": {
+              "tp": 3,
+              "fp": 17,
+              "fn": 15,
+              "recall": 0.1667,
+              "precision": 0.15
+            },
+            "targetRulesHits": 1,
+            "targetModelHits": 0
+          },
+          "after": {
+            "rules": {
+              "tp": 17,
+              "fp": 2,
+              "fn": 1,
+              "recall": 0.9444,
+              "precision": 0.8947
+            },
+            "model": {
+              "tp": 3,
+              "fp": 17,
+              "fn": 15,
+              "recall": 0.1667,
+              "precision": 0.15
+            },
+            "targetRulesHits": 0,
+            "targetModelHits": 0
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "Scenario B: Extra Intermediary Hop",
+      "seeds": [
+        102,
+        104,
+        106
+      ],
+      "sizePerSeed": 300,
+      "modelThreshold": 0.6688,
+      "before": {
+        "rules": {
+          "tp": 54,
+          "fp": 4,
+          "fn": 0,
+          "recall": 1,
+          "precision": 0.931
+        },
+        "model": {
+          "tp": 11,
+          "fp": 44,
+          "fn": 43,
+          "recall": 0.2037,
+          "precision": 0.2
+        },
+        "targetRecallRules": 1,
+        "targetRecallModel": 0
+      },
+      "after": {
+        "rules": {
+          "tp": 57,
+          "fp": 4,
+          "fn": 0,
+          "recall": 1,
+          "precision": 0.9344
+        },
+        "model": {
+          "tp": 11,
+          "fp": 44,
+          "fn": 46,
+          "recall": 0.193,
+          "precision": 0.2
+        },
+        "targetRecallRules": 1,
+        "targetRecallModel": 0
+      },
+      "delta": {
+        "rules": {
+          "recallChange": 0,
+          "precisionChange": 0.0034,
+          "fpChange": 0
+        },
+        "model": {
+          "recallChange": -0.0107,
+          "precisionChange": 0,
+          "fpChange": 0
+        }
+      },
+      "cases": [
+        {
+          "seed": 102,
+          "targetAccountsBefore": [
+            "A300",
+            "A145"
+          ],
+          "targetAccountsAfter": [
+            "A300",
+            "A301",
+            "A145"
+          ],
+          "conservation": {
+            "originalAmount": 427642,
+            "extraAccountNetFlow": 0,
+            "conserved": true
+          },
+          "before": {
+            "rules": {
+              "tp": 18,
+              "fp": 0,
+              "fn": 0,
+              "recall": 1,
+              "precision": 1
+            },
+            "model": {
+              "tp": 4,
+              "fp": 12,
+              "fn": 14,
+              "recall": 0.2222,
+              "precision": 0.25
+            },
+            "targetRulesHits": 2,
+            "targetModelHits": 0
+          },
+          "after": {
+            "rules": {
+              "tp": 19,
+              "fp": 0,
+              "fn": 0,
+              "recall": 1,
+              "precision": 1
+            },
+            "model": {
+              "tp": 4,
+              "fp": 12,
+              "fn": 15,
+              "recall": 0.2105,
+              "precision": 0.25
+            },
+            "targetRulesHits": 3,
+            "targetModelHits": 0
+          }
+        },
+        {
+          "seed": 104,
+          "targetAccountsBefore": [
+            "A280",
+            "A078"
+          ],
+          "targetAccountsAfter": [
+            "A280",
+            "A301",
+            "A078"
+          ],
+          "conservation": {
+            "originalAmount": 280566,
+            "extraAccountNetFlow": 0,
+            "conserved": true
+          },
+          "before": {
+            "rules": {
+              "tp": 18,
+              "fp": 3,
+              "fn": 0,
+              "recall": 1,
+              "precision": 0.8571
+            },
+            "model": {
+              "tp": 3,
+              "fp": 15,
+              "fn": 15,
+              "recall": 0.1667,
+              "precision": 0.1667
+            },
+            "targetRulesHits": 2,
+            "targetModelHits": 0
+          },
+          "after": {
+            "rules": {
+              "tp": 19,
+              "fp": 3,
+              "fn": 0,
+              "recall": 1,
+              "precision": 0.8636
+            },
+            "model": {
+              "tp": 3,
+              "fp": 15,
+              "fn": 16,
+              "recall": 0.1579,
+              "precision": 0.1667
+            },
+            "targetRulesHits": 3,
+            "targetModelHits": 0
+          }
+        },
+        {
+          "seed": 106,
+          "targetAccountsBefore": [
+            "A207",
+            "A097"
+          ],
+          "targetAccountsAfter": [
+            "A207",
+            "A301",
+            "A097"
+          ],
+          "conservation": {
+            "originalAmount": 480405,
+            "extraAccountNetFlow": 0,
+            "conserved": true
+          },
+          "before": {
+            "rules": {
+              "tp": 18,
+              "fp": 1,
+              "fn": 0,
+              "recall": 1,
+              "precision": 0.9474
+            },
+            "model": {
+              "tp": 4,
+              "fp": 17,
+              "fn": 14,
+              "recall": 0.2222,
+              "precision": 0.1905
+            },
+            "targetRulesHits": 2,
+            "targetModelHits": 0
+          },
+          "after": {
+            "rules": {
+              "tp": 19,
+              "fp": 1,
+              "fn": 0,
+              "recall": 1,
+              "precision": 0.95
+            },
+            "model": {
+              "tp": 4,
+              "fp": 17,
+              "fn": 15,
+              "recall": 0.2105,
+              "precision": 0.1905
+            },
+            "targetRulesHits": 3,
+            "targetModelHits": 0
+          }
+        }
+      ]
+    }
+  ]
+}

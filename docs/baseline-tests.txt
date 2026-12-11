@@ -1,0 +1,128 @@
+﻿
+> test
+> node --test tests/fund-trail.test.mjs
+
+TAP version 13
+# Subtest: Feature 1: separable account
+ok 1 - Feature 1: separable account
+  ---
+  duration_ms: 1.134
+  type: 'test'
+  ...
+# Subtest: Feature 1: mixed by rule (a), too many non-fraud transactions interleaved
+ok 2 - Feature 1: mixed by rule (a), too many non-fraud transactions interleaved
+  ---
+  duration_ms: 0.6033
+  type: 'test'
+  ...
+# Subtest: Feature 1: mixed by rule (b), fraud money largely dispersed
+ok 3 - Feature 1: mixed by rule (b), fraud money largely dispersed
+  ---
+  duration_ms: 0.4036
+  type: 'test'
+  ...
+# Subtest: Feature 1: rule (b) window, accumulating mule
+ok 4 - Feature 1: rule (b) window, accumulating mule
+  ---
+  duration_ms: 0.1563
+  type: 'test'
+  ...
+# Subtest: Feature 3: flags that share accounts or transactions become one case, with risk scores
+ok 5 - Feature 3: flags that share accounts or transactions become one case, with risk scores
+  ---
+  duration_ms: 0.8846
+  type: 'test'
+  ...
+# Subtest: Feature 3: risk score is capped at 100
+ok 6 - Feature 3: risk score is capped at 100
+  ---
+  duration_ms: 0.3053
+  type: 'test'
+  ...
+# Subtest: Feature 2: stoppable amount and already-moved-out at three scrubber times
+ok 7 - Feature 2: stoppable amount and already-moved-out at three scrubber times
+  ---
+  duration_ms: 0.3915
+  type: 'test'
+  ...
+# Subtest: data.json: planted mixed / separable accounts and the four cases
+ok 8 - data.json: planted mixed / separable accounts and the four cases
+  ---
+  duration_ms: 4.7491
+  type: 'test'
+  ...
+# Subtest: Hold: separable account (hold = fraud-linked, legit = balance - hold)
+ok 9 - Hold: separable account (hold = fraud-linked, legit = balance - hold)
+  ---
+  duration_ms: 0.3518
+  type: 'test'
+  ...
+# Subtest: Hold: mixed by interleaving gets no hold and no legit figure
+ok 10 - Hold: mixed by interleaving gets no hold and no legit figure
+  ---
+  duration_ms: 0.7261
+  type: 'test'
+  ...
+# Subtest: Hold: mixed by low running balance gets no hold and no legit figure
+ok 11 - Hold: mixed by low running balance gets no hold and no legit figure
+  ---
+  duration_ms: 0.1653
+  type: 'test'
+  ...
+# Subtest: Hold: fraud-linked above balance is capped at balance
+ok 12 - Hold: fraud-linked above balance is capped at balance
+  ---
+  duration_ms: 0.1029
+  type: 'test'
+  ...
+# Subtest: Hold edge: account with no fraud credit has hold 0 and all balance untouched
+ok 13 - Hold edge: account with no fraud credit has hold 0 and all balance untouched
+  ---
+  duration_ms: 0.075
+  type: 'test'
+  ...
+# Subtest: Hold edge: two fraud credits into one account are both counted
+ok 14 - Hold edge: two fraud credits into one account are both counted
+  ---
+  duration_ms: 0.0718
+  type: 'test'
+  ...
+# Subtest: Headline totals: separable-only hold/legit, mixed counted for review, and reconciliation
+ok 15 - Headline totals: separable-only hold/legit, mixed counted for review, and reconciliation
+  ---
+  duration_ms: 0.2641
+  type: 'test'
+  ...
+# Subtest: data.json: every separable account reconciles (hold + legit = balance), also per case
+ok 16 - data.json: every separable account reconciles (hold + legit = balance), also per case
+  ---
+  duration_ms: 2.493
+  type: 'test'
+  ...
+# Subtest: inr: Indian lakh grouping
+ok 17 - inr: Indian lakh grouping
+  ---
+  duration_ms: 0.0936
+  type: 'test'
+  ...
+# Subtest: Replay: stepIndexAt and minuteOf
+ok 18 - Replay: stepIndexAt and minuteOf
+  ---
+  duration_ms: 0.2133
+  type: 'test'
+  ...
+# Subtest: Replay: running pass-through follows the cutoff time
+ok 19 - Replay: running pass-through follows the cutoff time
+  ---
+  duration_ms: 0.1423
+  type: 'test'
+  ...
+1..19
+# tests 19
+# suites 0
+# pass 19
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 99.9117
