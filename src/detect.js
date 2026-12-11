@@ -12,6 +12,7 @@ export const CONFIG={
 };
 const H=36e5,D=864e5,LIMIT=50000,NEAR=0.8*LIMIT;
 const ts=x=>new Date(x.timestamp).getTime(), mins=ms=>Math.round(ms/6e4);
+const idCmp=(a,b)=>a<b?-1:a>b?1:0, byTsId=(a,b)=>ts(a)-ts(b)||idCmp(a.id||'',b.id||'');
 // inr: Indian rupee format with lakh/crore grouping, e.g. 950000 -> 'Rs 9,50,000', 12345678 -> 'Rs 1,23,45,678'.
 // Grouping is done by hand (last 3 digits, then pairs) so the result never depends on the browser/Node ICU locale data.
 export const inr=n=>{const r=Math.round(n),d=String(Math.abs(r)),h=d.slice(-3),t=d.slice(0,-3);
@@ -19,7 +20,7 @@ export const inr=n=>{const r=Math.round(n),d=String(Math.abs(r)),h=d.slice(-3),t
 const sum=a=>(a||[]).reduce((s,x)=>s+x.amount,0);
 
 export function detect({accounts,transactions}){
-  const tx=[...transactions].sort((a,b)=>ts(a)-ts(b)),acc=Object.fromEntries(accounts.map(a=>[a.id,a]));
+  const tx=[...transactions].sort(byTsId),acc=Object.fromEntries(accounts.map(a=>[a.id,a]));
   const out={},inn={};tx.forEach(x=>{(out[x.from]??=[]).push(x);(inn[x.to]??=[]).push(x)});
   const flags=[],add=f=>flags.push({...f,id:flags.length});
 
@@ -41,14 +42,14 @@ export function detect({accounts,transactions}){
   Object.entries(out).forEach(([id,list])=>{const n=list.filter(x=>x.amount<LIMIT&&x.amount>=NEAR);
     for(let i=0;i<n.length;){let j=i;while(j+1<n.length&&ts(n[j+1])-ts(n[i])<=D)j++;
       if(j-i+1>=5){const w=n.slice(i,j+1),tot=sum(w),rec=[...new Set(w.map(x=>x.to))],hrs=+((ts(w[w.length-1])-ts(w[0]))/H).toFixed(1);
-        const src=(inn[id]||[]).filter(x=>ts(x)<=ts(w[0])&&ts(w[0])-ts(x)<=D).sort((a,b)=>b.amount-a.amount)[0];
+        const src=(inn[id]||[]).filter(x=>ts(x)<=ts(w[0])&&ts(w[0])-ts(x)<=D).sort((a,b)=>b.amount-a.amount||byTsId(a,b))[0];
         add({rule:'Structuring (smurfing)',accounts:[id],related:rec,txIds:[...(src?[src.id]:[]),...w.map(x=>x.id)],w:35,
           nums:{count:w.length,total:tot,recipients:rec.length,hours:hrs,source:src?src.amount:0},
           why:`${w.length} transfers each below ${inr(LIMIT)} (total ${inr(tot)}) to ${rec.length} accounts within ${hrs} h`+(src?`, right after receiving ${inr(src.amount)}.`:'.')});
         i=j+1;}else i++;}});
 
   // RULE 3: dormant spike. First activity >180 days after lastActiveDate, then >=200k inflow within 24h.
-  accounts.forEach(a=>{const all=[...(out[a.id]||[]),...(inn[a.id]||[])].sort((x,y)=>ts(x)-ts(y));if(!all.length)return;
+  accounts.forEach(a=>{const all=[...(out[a.id]||[]),...(inn[a.id]||[])].sort(byTsId);if(!all.length)return;
     const gap=Math.floor((ts(all[0])-new Date(a.lastActiveDate).getTime())/D),burst=all.filter(x=>ts(x)-ts(all[0])<=D),vol=sum(burst.filter(x=>x.to===a.id));
     if(gap>180&&vol>=2e5)add({rule:'Dormant spike',accounts:[a.id],related:[...new Set(burst.filter(x=>x.from===a.id).map(x=>x.to))],txIds:burst.map(x=>x.id),w:35,
       nums:{days:gap,last:a.lastActiveDate,volume:vol},why:`Inactive ${gap} days (last active ${a.lastActiveDate}), then received ${inr(vol)} within 24h.`});});
@@ -68,7 +69,7 @@ export function detect({accounts,transactions}){
 
   // RULE 6: hop speed = minutes from a transfer arriving to the receiver's next outbound transfer. Flag <30 min on >=100k.
   const hop={};tx.forEach(x=>{const nx=(out[x.to]||[]).find(y=>ts(y)>=ts(x)&&y.id!==x.id&&ts(y)-ts(x)<=D);hop[x.id]=nx?mins(ts(nx)-ts(x)):null});
-  accounts.forEach(a=>{const c=(inn[a.id]||[]).filter(x=>x.amount>=1e5&&hop[x.id]!==null&&hop[x.id]<30).sort((p,q)=>hop[p.id]-hop[q.id])[0];
+  accounts.forEach(a=>{const c=(inn[a.id]||[]).filter(x=>x.amount>=1e5&&hop[x.id]!==null&&hop[x.id]<30).sort((p,q)=>hop[p.id]-hop[q.id]||byTsId(p,q))[0];
     if(c)add({rule:'Hop speed',accounts:[a.id],related:[],txIds:[],w:10,nums:{minutes:hop[c.id],amount:c.amount},
       why:`Forwarded funds ${hop[c.id]} min after receiving ${inr(c.amount)}.`});});
 
@@ -94,7 +95,7 @@ export function detect({accounts,transactions}){
 // Ties on timestamp: credits are processed before debits. Each event: {id,t,amt,d:+1 credit/-1 debit,fraud:on-trail?,peer}.
 export function ledgerFor(id,balance,txs,trailIds){
   const ev=txs.filter(x=>x.from!==x.to).map(x=>({id:x.id,t:ts(x),amt:x.amount,d:x.to===id?1:-1,fraud:trailIds.has(x.id),peer:x.to===id?x.from:x.to}))
-    .sort((p,q)=>p.t-q.t||q.d-p.d);
+    .sort((p,q)=>p.t-q.t||q.d-p.d||idCmp(p.id||'',q.id||''));
   return{opening:balance-ev.reduce((s,e)=>s+e.d*e.amt,0),events:ev};
 }
 // checkSeparable: can the fraud money in this account be told apart from the customer's own money?

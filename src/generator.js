@@ -100,6 +100,7 @@ function generateBaseline() {
       balance: bal[n] ?? ri(40, 300) * 1000,
       lastActiveDate: n === 11 ? '2026-04-20' : last,
       status: n === 11 ? 'dormant' : 'active',
+      bank: BASELINE_BANKS[a] || 'Canara Bank',
     };
   });
 

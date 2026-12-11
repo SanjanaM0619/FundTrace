@@ -10,6 +10,15 @@ test('gen.mjs: seed 42 size 28 reproduces baseline src/data/data.json exactly', 
   assert.deepEqual(data, baseline);
 });
 
+test('gen.mjs: every baseline account has a bank field with Canara Bank default and multiple banks present', () => {
+  const baseline = JSON.parse(fs.readFileSync(new URL('../src/data/data.json', import.meta.url)));
+  const banks = new Set(baseline.accounts.map(a => a.bank));
+  assert.ok(baseline.accounts.every(a => typeof a.bank === 'string' && a.bank.length > 0));
+  assert.ok(banks.has('Canara Bank'));
+  assert.ok(banks.has('State Bank'));
+  assert.ok(banks.size >= 3);
+});
+
 test('gen.mjs: scaled dataset accounts have a bank field with Canara Bank default and multiple banks present', () => {
   const { data } = generateDataset({ seed: 1, size: 500, fraudRate: 0.06 });
   const banks = new Set(data.accounts.map(a => a.bank));
