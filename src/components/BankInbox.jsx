@@ -142,7 +142,8 @@ export default function BankInbox({
         <div className="flex items-center justify-between rounded-xl border border-cyan-400/50 bg-cyan-500/15 px-4 py-2.5 text-xs text-cyan-100">
           <span className="flex items-center gap-2">
             <Bell className="h-3.5 w-3.5 text-cyan-300" />
-            New Notice: <strong className="font-mono">{newNoticeAlert.noticeId}</strong> ({newNoticeAlert.caseId})
+            New Notice: <strong className="font-mono">{newNoticeAlert.noticeId}</strong>
+            {newNoticeAlert.caseId ? ` (${newNoticeAlert.caseId})` : ''}
           </span>
           <button type="button" onClick={onDismissNoticeAlert} className="text-cyan-300 hover:underline">
             Dismiss

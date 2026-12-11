@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import accounts from '../sample_data/accounts.json';
 import transactions from '../sample_data/transactions.json';
+import liveDataset from '../src/data/data.json';
+import { SAMPLE_CSV } from '../src/components/CsvUpload.jsx';
 import { parseAndValidateTransactionCsv } from '../src/upload.js';
 
 describe('CSV Upload Validation (S3)', () => {
@@ -30,5 +32,22 @@ describe('CSV Upload Validation (S3)', () => {
     const result = parseAndValidateTransactionCsv(csv, { accounts, existingTransactions: transactions });
     expect(result.headerErrors.length).toBeGreaterThan(0);
     expect(result.validRows).toHaveLength(0);
+  });
+
+  it('validates Sample CSV preset cleanly against live A01-A28 accounts', () => {
+    const liveAccounts = liveDataset.accounts.map((a) => ({ ...a, accountId: a.id }));
+    const liveTxs = liveDataset.transactions.map((t) => ({ ...t, txId: t.id }));
+    const result = parseAndValidateTransactionCsv(SAMPLE_CSV, {
+      accounts: liveAccounts,
+      existingTransactions: liveTxs
+    });
+
+    expect(result.headerErrors).toHaveLength(0);
+    expect(result.rejectedRows).toHaveLength(0);
+    expect(result.validRows).toHaveLength(4);
+    for (const row of result.validRows) {
+      expect(row.from).toMatch(/^A(0[1-9]|1[0-9]|2[0-8])$/);
+      expect(row.to).toMatch(/^A(0[1-9]|1[0-9]|2[0-8])$/);
+    }
   });
 });

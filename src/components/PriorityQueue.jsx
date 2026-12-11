@@ -73,11 +73,11 @@ export default function PriorityQueue({
                 <li key={idx}>{a}</li>
               ))}
             </ul>
-            <div className="h-36 w-full">
+            <div className="h-40 w-full min-w-0">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData} margin={{ top: 4, right: 8, left: -16, bottom: 0 }}>
+                <BarChart data={chartData} margin={{ top: 8, right: 20, left: -8, bottom: 4 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                  <XAxis dataKey="caseId" tick={{ fill: '#94a3b8', fontSize: 10 }} />
+                  <XAxis dataKey="caseId" tick={{ fill: '#94a3b8', fontSize: 10 }} padding={{ left: 8, right: 8 }} />
                   <YAxis tick={{ fill: '#94a3b8', fontSize: 10 }} />
                   <Tooltip
                     contentStyle={{

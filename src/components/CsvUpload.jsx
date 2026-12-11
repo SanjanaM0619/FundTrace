@@ -3,11 +3,11 @@ import { AlertCircle, CheckCircle2, FileUp, Upload } from 'lucide-react';
 import { parseAndValidateTransactionCsv } from '../upload.js';
 import { formatCurrency } from '../utils/typology.js';
 
-const SAMPLE_CSV = `txId,from,to,amount,channel,timestamp,note
-TX-0901,ACC-1005,ACC-1003,64000,NEFT,2026-12-10T10:12:00Z,Valid dormant spike
-TX-0902,ACC-1001,ACC-1002,47500,IMPS,2026-12-10T10:15:00Z,Valid structuring
-TX-0903,ACC-9999,ACC-1002,12000,UPI,2026-12-10T10:16:00Z,Unknown sender
-TX-0904,ACC-1001,ACC-1001,-500,CASH,2026-12-10T10:17:00Z,Invalid row`;
+export const SAMPLE_CSV = `txId,from,to,amount,channel,timestamp,note
+TX-0901,A19,A14,64000,NEFT,2026-11-20T21:30:00Z,Valid dormant spike
+TX-0902,A01,A02,47500,IMPS,2026-11-20T21:35:00Z,Valid structuring
+TX-0903,A05,A07,28000,RTGS,2026-11-20T21:40:00Z,Valid inter-branch transfer
+TX-0904,A14,A12,18500,UPI,2026-11-20T21:45:00Z,Valid rapid follow-on`;
 
 export default function CsvUpload({ accounts, transactions, onImportValidRows }) {
   const [csvText, setCsvText] = useState('');
