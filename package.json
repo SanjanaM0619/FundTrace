@@ -1,3 +1,33 @@
-{"name":"fund-trail-investigator","private":true,"type":"module","scripts":{"gen":"node scripts/gen.mjs","dev":"vite","build":"vite build","test":"node --test tests/*.test.mjs"},
-"dependencies":{"cytoscape":"^3.30.0","react":"^18.3.1","react-dom":"^18.3.1"},
-"devDependencies":{"@tailwindcss/vite":"^4.0.0","@vitejs/plugin-react":"^4.3.0","tailwindcss":"^4.0.0","vite":"^6.0.0"}}
+{
+  "name": "fund-trail-investigator",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "gen": "node scripts/gen.mjs",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test:engine": "node --test tests/*.test.mjs",
+    "test:ui": "vitest run",
+    "test": "npm run test:engine && npm run test:ui",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "cytoscape": "^3.30.2",
+    "lucide-react": "^0.460.0",
+    "papaparse": "^5.4.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "recharts": "^2.13.3"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "jsdom": "^25.0.1",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.15",
+    "vite": "^5.4.11",
+    "vitest": "^2.1.5"
+  }
+}

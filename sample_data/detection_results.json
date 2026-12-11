@@ -1,0 +1,229 @@
+[
+  {
+    "caseId": "CASE-2026-001",
+    "accountId": "ACC-1002",
+    "ruleRisk": 0.92,
+    "status": "OPEN",
+    "detectedAt": "2026-12-10T09:25:00Z",
+    "lastHopTimestamp": "2026-12-10T09:24:00Z",
+    "reasons": [
+      "STRUCTURING_SMURFING",
+      "PASS_THROUGH_RATIO",
+      "HOP_SPEED",
+      "CYCLE_LOOP",
+      "KYC_MISMATCH"
+    ],
+    "reasonDetails": [
+      {
+        "ruleId": "STRUCTURING_SMURFING",
+        "label": "Structuring / Smurfing",
+        "severity": "HIGH",
+        "detail": "Two sub-50k IMPS tranches (48,500 and 49,000) received within 3 minutes.",
+        "observedTxIds": ["TX-0001", "TX-0002"]
+      },
+      {
+        "ruleId": "PASS_THROUGH_RATIO",
+        "label": "Pass-Through Ratio",
+        "severity": "HIGH",
+        "detail": "94.4% of inbound funds forwarded within 4 minutes via RTGS.",
+        "observedTxIds": ["TX-0003"]
+      },
+      {
+        "ruleId": "CYCLE_LOOP",
+        "label": "Cycle Loop",
+        "severity": "HIGH",
+        "detail": "Closed 3-hop loop detected: ACC-1002 -> ACC-1004 -> ACC-1008 -> ACC-1002.",
+        "observedTxIds": ["TX-0003", "TX-0004", "TX-0005"]
+      },
+      {
+        "ruleId": "HOP_SPEED",
+        "label": "Hop Speed",
+        "severity": "MEDIUM",
+        "detail": "Multi-bank movement completed in 19 minutes across 3 institutions.",
+        "observedTxIds": ["TX-0001", "TX-0003", "TX-0004"]
+      },
+      {
+        "ruleId": "KYC_MISMATCH",
+        "label": "KYC Mismatch",
+        "severity": "MEDIUM",
+        "detail": "MIN_KYC current account handling high-velocity RTGS/IMPS volume.",
+        "observedTxIds": ["TX-0003"]
+      }
+    ],
+    "evidenceTxIds": ["TX-0001", "TX-0002", "TX-0003", "TX-0004", "TX-0005"],
+    "relatedAccountIds": ["ACC-1001", "ACC-1002", "ACC-1004", "ACC-1008"],
+    "graphEdges": [
+      { "id": "E-1", "source": "ACC-1001", "target": "ACC-1002", "txId": "TX-0001", "amount": 48500, "channel": "IMPS", "timestamp": "2026-12-10T09:05:00Z" },
+      { "id": "E-2", "source": "ACC-1001", "target": "ACC-1002", "txId": "TX-0002", "amount": 49000, "channel": "IMPS", "timestamp": "2026-12-10T09:08:00Z" },
+      { "id": "E-3", "source": "ACC-1002", "target": "ACC-1004", "txId": "TX-0003", "amount": 92000, "channel": "RTGS", "timestamp": "2026-12-10T09:12:00Z" },
+      { "id": "E-4", "source": "ACC-1004", "target": "ACC-1008", "txId": "TX-0004", "amount": 88000, "channel": "NEFT", "timestamp": "2026-12-10T09:18:00Z" },
+      { "id": "E-5", "source": "ACC-1008", "target": "ACC-1002", "txId": "TX-0005", "amount": 45000, "channel": "IMPS", "timestamp": "2026-12-10T09:24:00Z" }
+    ],
+    "modelOutputs": {
+      "ruleEngineScore": 0.92,
+      "mlAnomalyScore": 0.91,
+      "note": "Supplied by external detection and ML scoring engines."
+    },
+    "assumptions": [
+      "FIFO/LIFO liquidity mixing within ACC-1002 is bounded via witness min/max envelopes.",
+      "Simulated inter-bank transit delays are treated as instant settlement in demo mode."
+    ],
+    "uncertainty": [
+      "Beneficial ownership link between ACC-1002 and ACC-1008 is unverified without external KYC registry.",
+      "Contested funds in ACC-1004 may co-mingle with pre-existing legitimate operating balances."
+    ]
+  },
+  {
+    "caseId": "CASE-2026-002",
+    "accountId": "ACC-1008",
+    "ruleRisk": 0.81,
+    "status": "IN_REVIEW",
+    "detectedAt": "2026-12-10T09:40:00Z",
+    "lastHopTimestamp": "2026-12-10T09:39:00Z",
+    "reasons": [
+      "CYCLE_LOOP",
+      "KYC_MISMATCH",
+      "PASS_THROUGH_RATIO"
+    ],
+    "reasonDetails": [
+      {
+        "ruleId": "CYCLE_LOOP",
+        "label": "Cycle Loop",
+        "severity": "HIGH",
+        "detail": "Receives funds from ACC-1004 and ACC-1006 while returning funds into ACC-1002.",
+        "observedTxIds": ["TX-0004", "TX-0005", "TX-0008"]
+      },
+      {
+        "ruleId": "KYC_MISMATCH",
+        "label": "KYC Mismatch",
+        "severity": "HIGH",
+        "detail": "EXPIRED_KYC status on commercial shell account receiving multi-bank inflows.",
+        "observedTxIds": ["TX-0004", "TX-0008"]
+      },
+      {
+        "ruleId": "PASS_THROUGH_RATIO",
+        "label": "Pass-Through Ratio",
+        "severity": "MEDIUM",
+        "detail": "Outflows represent significant share of recent cross-bank receipts.",
+        "observedTxIds": ["TX-0005"]
+      }
+    ],
+    "evidenceTxIds": ["TX-0004", "TX-0005", "TX-0008"],
+    "relatedAccountIds": ["ACC-1004", "ACC-1006", "ACC-1008", "ACC-1002"],
+    "graphEdges": [
+      { "id": "E-4", "source": "ACC-1004", "target": "ACC-1008", "txId": "TX-0004", "amount": 88000, "channel": "NEFT", "timestamp": "2026-12-10T09:18:00Z" },
+      { "id": "E-5", "source": "ACC-1008", "target": "ACC-1002", "txId": "TX-0005", "amount": 45000, "channel": "IMPS", "timestamp": "2026-12-10T09:24:00Z" },
+      { "id": "E-8", "source": "ACC-1006", "target": "ACC-1008", "txId": "TX-0008", "amount": 68000, "channel": "IMPS", "timestamp": "2026-12-10T09:39:00Z" }
+    ],
+    "modelOutputs": {
+      "ruleEngineScore": 0.81,
+      "mlAnomalyScore": 0.86,
+      "note": "Supplied by external detection and ML scoring engines."
+    },
+    "assumptions": [
+      "Pre-window balance on ACC-1008 is assumed unlinked unless traced by an earlier seed."
+    ],
+    "uncertainty": [
+      "Invoice backing for TX-0008 from merchant ACC-1006 has not been requested yet."
+    ]
+  },
+  {
+    "caseId": "CASE-2026-003",
+    "accountId": "ACC-1003",
+    "ruleRisk": 0.74,
+    "status": "OPEN",
+    "detectedAt": "2026-12-10T09:35:00Z",
+    "lastHopTimestamp": "2026-12-10T09:33:00Z",
+    "reasons": [
+      "DORMANT_SPIKE",
+      "HOP_SPEED",
+      "KYC_MISMATCH"
+    ],
+    "reasonDetails": [
+      {
+        "ruleId": "DORMANT_SPIKE",
+        "label": "Dormant Spike",
+        "severity": "HIGH",
+        "detail": "Dormant savings account received 75,000 NEFT and swept 71,000 within 3 minutes.",
+        "observedTxIds": ["TX-0006", "TX-0007"]
+      },
+      {
+        "ruleId": "HOP_SPEED",
+        "label": "Hop Speed",
+        "severity": "HIGH",
+        "detail": "Inbound NEFT to outbound UPI sweep occurred in 180 seconds.",
+        "observedTxIds": ["TX-0006", "TX-0007"]
+      },
+      {
+        "ruleId": "KYC_MISMATCH",
+        "label": "KYC Mismatch",
+        "severity": "MEDIUM",
+        "detail": "Account KYC is expired while executing high-value rapid transfers.",
+        "observedTxIds": ["TX-0007"]
+      }
+    ],
+    "evidenceTxIds": ["TX-0006", "TX-0007", "TX-0008"],
+    "relatedAccountIds": ["ACC-1005", "ACC-1003", "ACC-1006", "ACC-1008"],
+    "graphEdges": [
+      { "id": "E-6", "source": "ACC-1005", "target": "ACC-1003", "txId": "TX-0006", "amount": 75000, "channel": "NEFT", "timestamp": "2026-12-10T09:30:00Z" },
+      { "id": "E-7", "source": "ACC-1003", "target": "ACC-1006", "txId": "TX-0007", "amount": 71000, "channel": "UPI", "timestamp": "2026-12-10T09:33:00Z" },
+      { "id": "E-8", "source": "ACC-1006", "target": "ACC-1008", "txId": "TX-0008", "amount": 68000, "channel": "IMPS", "timestamp": "2026-12-10T09:39:00Z" }
+    ],
+    "modelOutputs": {
+      "ruleEngineScore": 0.74,
+      "mlAnomalyScore": 0.78,
+      "note": "Supplied by external detection and ML scoring engines."
+    },
+    "assumptions": [
+      "Dormancy window threshold is evaluated against external detection engine baseline."
+    ],
+    "uncertainty": [
+      "Account holder ACC-1003 may be a victim of SIM swap or credential compromise."
+    ]
+  },
+  {
+    "caseId": "CASE-2026-004",
+    "accountId": "ACC-1004",
+    "ruleRisk": 0.62,
+    "status": "OPEN",
+    "detectedAt": "2026-12-10T09:20:00Z",
+    "lastHopTimestamp": "2026-12-10T09:18:00Z",
+    "reasons": [
+      "PASS_THROUGH_RATIO",
+      "HOP_SPEED"
+    ],
+    "reasonDetails": [
+      {
+        "ruleId": "PASS_THROUGH_RATIO",
+        "label": "Pass-Through Ratio",
+        "severity": "MEDIUM",
+        "detail": "95.7% of RTGS receipt TX-0003 forwarded via NEFT TX-0004.",
+        "observedTxIds": ["TX-0003", "TX-0004"]
+      },
+      {
+        "ruleId": "HOP_SPEED",
+        "label": "Hop Speed",
+        "severity": "MEDIUM",
+        "detail": "6-minute relay between Horizon National Demo and Meridian Simulated Bank.",
+        "observedTxIds": ["TX-0003", "TX-0004"]
+      }
+    ],
+    "evidenceTxIds": ["TX-0003", "TX-0004"],
+    "relatedAccountIds": ["ACC-1002", "ACC-1004", "ACC-1008"],
+    "graphEdges": [
+      { "id": "E-3", "source": "ACC-1002", "target": "ACC-1004", "txId": "TX-0003", "amount": 92000, "channel": "RTGS", "timestamp": "2026-12-10T09:12:00Z" },
+      { "id": "E-4", "source": "ACC-1004", "target": "ACC-1008", "txId": "TX-0004", "amount": 88000, "channel": "NEFT", "timestamp": "2026-12-10T09:18:00Z" }
+    ],
+    "modelOutputs": {
+      "ruleEngineScore": 0.62,
+      "mlAnomalyScore": 0.67,
+      "note": "Supplied by external detection and ML scoring engines."
+    },
+    "assumptions": [
+      "Current account operating liquidity is modeled with mixed-pool attribution."
+    ],
+    "uncertainty": [
+      "Legitimate freight receivables on ACC-1004 overlap with flagged relay window."
+    ]
+  }
+]

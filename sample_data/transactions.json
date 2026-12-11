@@ -1,0 +1,92 @@
+[
+  {
+    "txId": "TX-0001",
+    "from": "ACC-1001",
+    "to": "ACC-1002",
+    "amount": 48500,
+    "channel": "IMPS",
+    "timestamp": "2026-12-10T09:05:00Z",
+    "note": "Invoice #401 split tranche A"
+  },
+  {
+    "txId": "TX-0002",
+    "from": "ACC-1001",
+    "to": "ACC-1002",
+    "amount": 49000,
+    "channel": "IMPS",
+    "timestamp": "2026-12-10T09:08:00Z",
+    "note": "Invoice #401 split tranche B"
+  },
+  {
+    "txId": "TX-0003",
+    "from": "ACC-1002",
+    "to": "ACC-1004",
+    "amount": 92000,
+    "channel": "RTGS",
+    "timestamp": "2026-12-10T09:12:00Z",
+    "note": "Rapid pass-through settlement"
+  },
+  {
+    "txId": "TX-0004",
+    "from": "ACC-1004",
+    "to": "ACC-1008",
+    "amount": 88000,
+    "channel": "NEFT",
+    "timestamp": "2026-12-10T09:18:00Z",
+    "note": "Logistics forwarding batch"
+  },
+  {
+    "txId": "TX-0005",
+    "from": "ACC-1008",
+    "to": "ACC-1002",
+    "amount": 45000,
+    "channel": "IMPS",
+    "timestamp": "2026-12-10T09:24:00Z",
+    "note": "Cycle return leg"
+  },
+  {
+    "txId": "TX-0006",
+    "from": "ACC-1005",
+    "to": "ACC-1003",
+    "amount": 75000,
+    "channel": "NEFT",
+    "timestamp": "2026-12-10T09:30:00Z",
+    "note": "Dormant reactivation credit"
+  },
+  {
+    "txId": "TX-0007",
+    "from": "ACC-1003",
+    "to": "ACC-1006",
+    "amount": 71000,
+    "channel": "UPI",
+    "timestamp": "2026-12-10T09:33:00Z",
+    "note": "Immediate outward sweep"
+  },
+  {
+    "txId": "TX-0008",
+    "from": "ACC-1006",
+    "to": "ACC-1008",
+    "amount": 68000,
+    "channel": "IMPS",
+    "timestamp": "2026-12-10T09:39:00Z",
+    "note": "Merchant settlement hop"
+  },
+  {
+    "txId": "TX-0009",
+    "from": "ACC-1007",
+    "to": "ACC-1005",
+    "amount": 15000,
+    "channel": "UPI",
+    "timestamp": "2026-12-10T09:45:00Z",
+    "note": "Consultancy retainer"
+  },
+  {
+    "txId": "TX-0010",
+    "from": "ACC-1007",
+    "to": "ACC-1001",
+    "amount": 22000,
+    "channel": "NEFT",
+    "timestamp": "2026-12-10T09:50:00Z",
+    "note": "Vendor reimbursement"
+  }
+]
