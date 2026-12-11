@@ -7,7 +7,9 @@ import { envelope } from '../src/attribution.js';
 import { freezeAt, minFreezeSet } from '../src/freeze.js';
 import { bankStore } from '../src/bankStore.js';
 import { buildInterbankNotices } from '../src/interbank.js';
-import { runGym } from '../src/gym.js';
+import { buildScenarioA, buildScenarioB, runEvasionScenario, runGym } from '../src/gym.js';
+import { scoreDataset } from '../src/ml.js';
+import { counterfactuals } from '../src/counterfactual.js';
 
 const at = (h, m = 0) => `2026-11-20T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00.000Z`;
 const ms = (h, m = 0) => Date.parse(at(h, m));
@@ -268,4 +270,114 @@ test('Scenario F: TimeGraph and Freeze share settled/self/sort/tie-break convent
   const badPending = [{ from: 'A', to: 'B', amount: -5, timestamp: 'bad', status: 'pending' }];
   assert.throws(() => buildTimeGraph(badPending, []), /missing a valid string id/i);
   assert.deepEqual(freezeAt(badPending, [], {}), { saved: 0, inFlight: 0, wronglyBlocked: 0 });
+});
+
+test('Scenario G: Combined P1+P2+P3 pipeline integrates hybrid ML scoring, Fraud Gym Scenarios A/B, and Counterfactuals', () => {
+  const data = JSON.parse(fs.readFileSync(new URL('../src/data/data.json', import.meta.url), 'utf8'));
+  const scoresJson = JSON.parse(fs.readFileSync(new URL('../src/data/scores.json', import.meta.url), 'utf8'));
+  const modelJson = JSON.parse(fs.readFileSync(new URL('../src/data/model.json', import.meta.url), 'utf8'));
+  const snapshotBefore = JSON.stringify(data);
+
+  // 1-3. Detection, TimeGraph, Attribution Envelope, Freeze, and Interbank Notices
+  const R = detect(data);
+  const graph = buildTimeGraph(data.transactions, R.trailIds);
+  const endMs = Math.max(...R.tx.map((x) => Date.parse(x.timestamp)));
+  const a10Env = envelope(R.ledger, R.trailIds, 'A10', endMs);
+  assert.equal(a10Env.min, 55673);
+  assert.equal(a10Env.max, 130000);
+  assert.equal(graph.edges.filter((e) => e.kind === 'transfer' && e.fraud).length, R.trailIds.size);
+
+  // 4-5. Pure-JS ML scoring + Hybrid detection (0.85 * ruleNorm + 0.15 * modelScore)
+  const mlMap = scoreDataset(data, modelJson);
+  const wRule = modelJson.hybrid_weights?.rule ?? 0.85;
+  const wModel = modelJson.hybrid_weights?.model ?? 0.15;
+  for (const acc of data.accounts) {
+    const entry = mlMap[acc.id];
+    assert.ok(entry);
+    assert.ok(Math.abs(entry.score - scoresJson[acc.id]) <= 1e-3);
+    assert.equal(entry.ruleRisk, R.risk[acc.id]?.score ?? 0);
+    const expectedHybrid = +(wRule * Math.min(1, Math.max(0, entry.ruleRisk / 100)) + wModel * entry.score).toFixed(4);
+    assert.equal(entry.hybridScore, expectedHybrid);
+  }
+
+  // 6 & 8. Fraud Gym Scenarios A and B (before vs after evasion, conservation, and TimeGraph/Attribution compatibility)
+  const scA = buildScenarioA({ seed: 101, size: 300 });
+  const scB = buildScenarioB({ seed: 102, size: 300 });
+  assert.equal(scA.conservation.conserved, true);
+  assert.equal(scB.conservation.conserved, true);
+
+  const gymABefore = runEvasionScenario({ type: 'A', seed: 101, variant: 'before' });
+  const gymAAfter = runEvasionScenario({ type: 'A', seed: 101, variant: 'after' });
+  assert.equal(gymABefore.detectedByRules.hit, true);
+  assert.equal(gymAAfter.detectedByRules.hit, false);
+
+  const gymBBefore = runEvasionScenario({ type: 'B', seed: 102, variant: 'before' });
+  const gymBAfter = runEvasionScenario({ type: 'B', seed: 102, variant: 'after' });
+  assert.equal(gymBBefore.detectedByRules.hit, true);
+  assert.equal(gymBAfter.detectedByRules.hit, true);
+
+  // Verify Person 1 + Person 2 engines run cleanly on Fraud Gym scenario datasets too
+  const rAfterA = detect(scA.after);
+  const tgAfterA = buildTimeGraph(scA.after.transactions, rAfterA.trailIds);
+  assert.equal(tgAfterA.edges.filter((e) => e.kind === 'transfer').length, scA.after.transactions.length);
+  const envTargetA = envelope(rAfterA.ledger, rAfterA.trailIds, scA.targetAccounts[0], Math.max(...rAfterA.tx.map((t) => Date.parse(t.timestamp))));
+  assert.ok(envTargetA.min >= 0 && envTargetA.max >= envTargetA.min);
+
+  // 7. Counterfactuals on actual detect() alerts preserve data.json and turn off targeted rules
+  for (const rule of ['Structuring (smurfing)', 'Cycle detection', 'KYC mismatch']) {
+    const flag = R.flags.find((f) => f.rule === rule && (rule !== 'KYC mismatch' || f.accounts.includes('A14')));
+    assert.ok(flag);
+    const cfs = counterfactuals(flag, data);
+    assert.ok(cfs.length >= 1);
+    assert.ok(cfs.some((c) => c.stillFires === false));
+  }
+
+  assert.equal(JSON.stringify(data), snapshotBefore);
+});
+
+test('Scenario H: Unavailable scores never fabricate ML outputs, and live bankStore updates full P1+P2+P3 pipeline', () => {
+  const modelJson = JSON.parse(fs.readFileSync(new URL('../src/data/model.json', import.meta.url), 'utf8'));
+  const emptyGym = runGym({
+    accounts: [{ id: 'A1', name: 'One', balance: 1000, status: 'active' }],
+    transactions: [],
+  });
+  assert.deepEqual(emptyGym.detectedByModel, { flaggedAccounts: [], scores: {}, hit: false });
+  assert.ok(emptyGym.notes.some((n) => /Model scores unavailable/i.test(n)));
+
+  const postDayClockMs = Date.UTC(2026, 10, 20, 22, 30, 0);
+  bankStore.reset({ clock: () => postDayClockMs });
+
+  try {
+    const beforeState = bankStore.getState();
+    const mlBefore = scoreDataset(beforeState, modelJson);
+
+    const transfer = bankStore.submitTransfer({ from: 'A19', to: 'A14', amount: 120000, channel: 'NEFT' });
+    assert.equal(transfer.ok, true);
+
+    const afterState = bankStore.getState();
+    const R = detect(afterState);
+    const graph = buildTimeGraph(afterState.transactions, R.trailIds);
+    const env = envelope(R.ledger, R.trailIds, 'A14', postDayClockMs);
+    const sim = freezeAt(afterState.transactions, R.trailIds, { A19: postDayClockMs });
+    const notices = buildInterbankNotices({
+      accounts: afterState.accounts,
+      transactions: afterState.transactions,
+      trailIds: R.trailIds,
+      holds: R.holds,
+      nowMs: postDayClockMs,
+    });
+    const mlAfter = scoreDataset(afterState, modelJson);
+    const kycFlag = R.flags.find((f) => f.rule === 'KYC mismatch' && f.accounts.includes('A14'));
+    const kycCfs = counterfactuals(kycFlag, afterState);
+
+    assert.equal(graph.edges.filter((e) => e.kind === 'transfer').length, beforeState.transactions.length + 1);
+    assert.equal(graph.edges.filter((e) => e.kind === 'transfer' && e.fraud).length, 32);
+    assert.equal(env.balance, 640000);
+    assert.equal(sim.saved, 120000);
+    assert.equal(notices.notices.find((n) => n.accountId === 'A14').amount, 600000);
+    assert.equal(mlAfter.A14.features.inflow_to_income, mlBefore.A14.features.inflow_to_income + 4);
+    assert.ok(kycCfs.some((c) => c.stillFires === false));
+  } finally {
+    bankStore.reset();
+  }
 });
