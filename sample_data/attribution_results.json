@@ -1,0 +1,86 @@
+{
+  "envelopes": {
+    "CASE-2026-001": {
+      "min": 68000,
+      "max": 142500,
+      "balance": 182500,
+      "bands": {
+        "provable": 68000,
+        "contested": 74500,
+        "unlinked": 40000
+      },
+      "witnessMin": ["TX-0001", "TX-0002"],
+      "witnessMax": ["TX-0001", "TX-0002", "TX-0003", "TX-0005"],
+      "policies": [
+        "FIFO conservative floor",
+        "Tainted-first ceiling",
+        "Cross-bank cycle deduplication"
+      ]
+    },
+    "CASE-2026-002": {
+      "min": 88000,
+      "max": 156000,
+      "balance": 274500,
+      "bands": {
+        "provable": 88000,
+        "contested": 68000,
+        "unlinked": 118500
+      },
+      "witnessMin": ["TX-0004"],
+      "witnessMax": ["TX-0004", "TX-0008"],
+      "policies": [
+        "FIFO conservative floor",
+        "Tainted-first ceiling"
+      ]
+    },
+    "CASE-2026-003": {
+      "min": 42000,
+      "max": 75000,
+      "balance": 94000,
+      "bands": {
+        "provable": 42000,
+        "contested": 33000,
+        "unlinked": 19000
+      },
+      "witnessMin": ["TX-0006"],
+      "witnessMax": ["TX-0006", "TX-0007"],
+      "policies": [
+        "Dormant pre-balance exclusion",
+        "Rapid-sweep upper bound"
+      ]
+    },
+    "CASE-2026-004": {
+      "min": 55000,
+      "max": 92000,
+      "balance": 310000,
+      "bands": {
+        "provable": 55000,
+        "contested": 37000,
+        "unlinked": 218000
+      },
+      "witnessMin": ["TX-0003"],
+      "witnessMax": ["TX-0003", "TX-0004"],
+      "policies": [
+        "Commercial liquidity co-mingling bound"
+      ]
+    }
+  },
+  "minFreezeSets": {
+    "CASE-2026-001": {
+      "accounts": ["ACC-1002", "ACC-1004"],
+      "cutValue": 142500
+    },
+    "CASE-2026-002": {
+      "accounts": ["ACC-1008", "ACC-1006"],
+      "cutValue": 156000
+    },
+    "CASE-2026-003": {
+      "accounts": ["ACC-1003", "ACC-1006"],
+      "cutValue": 75000
+    },
+    "CASE-2026-004": {
+      "accounts": ["ACC-1004"],
+      "cutValue": 92000
+    }
+  }
+}
