@@ -3,16 +3,25 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { detect } from '../src/detect.js';
 import { bankStore } from '../src/bankStore.js';
-import { runGym } from '../src/gym.js';
+import {
+  accountNetFlows,
+  buildScenarioA,
+  buildScenarioB,
+  runEvasionScenario,
+  runGym,
+  runGymSuite,
+  totalSystemBalance,
+} from '../src/gym.js';
 
 const baseData = JSON.parse(fs.readFileSync(new URL('../src/data/data.json', import.meta.url), 'utf8'));
+const baseScores = JSON.parse(fs.readFileSync(new URL('../src/data/scores.json', import.meta.url), 'utf8'));
 
 test('gym.js exports runGym with contract signature', () => {
   assert.equal(typeof runGym, 'function');
   assert.equal(runGym.length, 1);
 });
 
-test('runGym handles missing scores.json without fabricating scores and matches detect() parity', () => {
+test('runGym loads src/data/scores.json when present and matches detect() parity', () => {
   const expected = detect(baseData);
   const res = runGym({
     id: 'baseline-data',
@@ -27,13 +36,14 @@ test('runGym handles missing scores.json without fabricating scores and matches 
   assert.equal(res.detectedByRules.flagCount, expected.flags.length);
   assert.equal(res.detectedByRules.hit, true);
 
-  // Model scores are unavailable (not fabricated as zeros)
-  assert.deepEqual(res.detectedByModel, {
-    flaggedAccounts: [],
-    scores: {},
-    hit: false,
-  });
-  assert.ok(res.notes.some((n) => /Model scores unavailable/i.test(n)));
+  const expectedFlagged = Object.entries(baseScores)
+    .filter(([, s]) => s >= 0.5)
+    .map(([id]) => id)
+    .sort();
+  assert.deepEqual(res.detectedByModel.scores, baseScores);
+  assert.deepEqual(res.detectedByModel.flaggedAccounts, expectedFlagged);
+  assert.equal(res.detectedByModel.hit, false); // A01 (0.3655) < 0.5 default threshold
+  assert.ok(res.notes.some((n) => /Model evaluated 28 account score\(s\)/.test(n)));
 });
 
 test('runGym clearly distinguishes genuine zero scores from unavailable scores', () => {
@@ -110,4 +120,52 @@ test('cross-module: bankStore snapshot integrates cleanly with runGym', () => {
   assert.equal(res.detectedByModel.hit, true);
   assert.deepEqual(res.detectedByModel.flaggedAccounts, ['A01', 'A05']);
   bankStore.reset();
+});
+
+test('Fraud Gym evasion: Scenario A and B conserve money across accounts and transfers', () => {
+  const scA = buildScenarioA({ seed: 101, size: 300 });
+  assert.equal(scA.conservation.conserved, true);
+  assert.equal(scA.conservation.splitSum, scA.originalTransfer.amount);
+  assert.equal(totalSystemBalance(scA.before), totalSystemBalance(scA.after));
+  assert.deepEqual(accountNetFlows(scA.before), accountNetFlows(scA.after));
+
+  const scB = buildScenarioB({ seed: 102, size: 300 });
+  assert.equal(scB.conservation.conserved, true);
+  assert.equal(totalSystemBalance(scB.before), totalSystemBalance(scB.after));
+  const netBefore = accountNetFlows(scB.before);
+  const netAfter = accountNetFlows(scB.after);
+  assert.equal(netAfter[scB.extraAccount.id], 0);
+  for (const acc of scB.before.accounts) {
+    assert.equal(netAfter[acc.id], netBefore[acc.id], `Net flow changed for ${acc.id}`);
+  }
+});
+
+test('Fraud Gym evasion: deterministic per seed, matches contract, and never modifies baseline data.json', () => {
+  const baselineBefore = fs.readFileSync(new URL('../src/data/data.json', import.meta.url), 'utf8');
+
+  const r1 = runEvasionScenario({ type: 'A', seed: 101, variant: 'before' });
+  const r2 = runEvasionScenario({ type: 'A', seed: 101, variant: 'before' });
+  assert.deepEqual(r1, r2);
+  assert.equal(r1.detectedByRules.hit, true);
+
+  const aAfter = runEvasionScenario({ type: 'A', seed: 101, variant: 'after' });
+  assert.equal(aAfter.detectedByRules.hit, false);
+
+  const suite = runGymSuite({ seedsA: [101], seedsB: [102], size: 300 });
+  assert.equal(suite.scenarios.length, 2);
+
+  const baselineAfter = fs.readFileSync(new URL('../src/data/data.json', import.meta.url), 'utf8');
+  assert.equal(baselineAfter, baselineBefore);
+});
+
+test('Fraud Gym: ml/gym-results.json contains before/after recall, precision, and FP delta', () => {
+  const results = JSON.parse(fs.readFileSync(new URL('../ml/gym-results.json', import.meta.url)));
+  assert.equal(results.scenarios.length, 2);
+  for (const s of results.scenarios) {
+    assert.ok(s.seeds.every(seed => seed >= 101));
+    assert.ok(typeof s.before.rules.recall === 'number');
+    assert.ok(typeof s.after.rules.precision === 'number');
+    assert.ok(typeof s.delta.rules.fpChange === 'number');
+    assert.ok(typeof s.delta.model.fpChange === 'number');
+  }
 });

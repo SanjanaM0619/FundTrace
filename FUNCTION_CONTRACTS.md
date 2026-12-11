@@ -427,6 +427,25 @@ Test expectations:
 
 ---
 
+## 9. Counterfactuals (Person 3)
+
+Module: `src/counterfactual.js`
+
+Function:
+`counterfactuals(alert, dataset)`
+
+Inputs:
+- `alert`: Flag object returned by `detect()`
+- `dataset`: `{ accounts: Array<Account>, transactions: Array<Transaction> }` (uses settled non-self transactions sorted by `timestamp` then `id`)
+
+Behavior:
+- Generates single-input perturbations (`Structuring`, `Hop speed`, `KYC mismatch`, `Dormant spike`, `Cycle detection`, `Pass-through ratio`), validates against negative amounts, overdrafts, out-of-order timestamps, and money conservation (`validateDatasetChange`), re-runs `detect()` on a cloned dataset, and filters out any unrealistic candidate.
+
+Returns:
+- `Array<{ alertId: number | string, change: string, stillFires: boolean, explanation: string }>`
+
+---
+
 Important:
 - All team members must follow the agreed function shapes.
 - Update this document whenever a function shape changes.
