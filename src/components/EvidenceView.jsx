@@ -75,9 +75,10 @@ export default function EvidenceView({ finding, accounts, transactions, onRecord
         frozenMap[accId] = cutStartMs;
       }
     }
+    // Only include actual P2 engine freezes (status === 'frozen'), never dashboard SIMULATED_HOLD
     for (const acc of accounts) {
       const id = acc.accountId ?? acc.id;
-      if (acc.status === 'SIMULATED_HOLD' || acc.status === 'frozen') {
+      if (acc.status === 'frozen') {
         frozenMap[id] = frozenMap[id] ?? cutStartMs;
       }
     }

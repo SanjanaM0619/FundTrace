@@ -31,7 +31,8 @@ function normalizeSeedAccounts(accounts) {
     holderName: acc.holderName ?? acc.name ?? '',
     bankName: acc.bankName ?? acc.branch ?? 'Branch',
     accountType: acc.accountType ?? 'SAVINGS',
-    kycTier: acc.kycTier ?? (acc.declaredMonthlyIncome ? 'FULL_KYC' : 'MIN_KYC')
+    kycTier: acc.kycTier ?? (acc.declaredMonthlyIncome ? 'FULL_KYC' : 'MIN_KYC'),
+    simulatedHold: Boolean(acc.simulatedHold)
   }));
 }
 
@@ -75,14 +76,29 @@ function computeNextNoticeId(notices) {
   return `NTC-${maxNum + 1}`;
 }
 
-function recomputeBackendNotices({ accounts, transactions, frozenAccounts, simulatedTime, previousNotices = [] }) {
+/**
+ * Recomputes P2 interbank notices using ONLY real P2 frozenAccounts (not simulated dashboard holds).
+ */
+function recomputeBackendNotices({
+  accounts,
+  transactions,
+  frozenAccounts,
+  simulatedHolds = {},
+  simulatedTime,
+  previousNotices = []
+}) {
   const backendAccounts = toBackendAccounts(accounts).map((acc) => ({
     ...acc,
     declaredMonthlyIncome: acc.declaredMonthlyIncome ?? 100000,
     lastActiveDate: acc.lastActiveDate ?? '2026-01-01',
-    status: acc.status === 'SIMULATED_HOLD' ? 'frozen' : (acc.status ?? 'active')
+    // Preserve P2 status; never coerce dashboard SIMULATED_HOLD into P2 'frozen'
+    status: acc.status === 'frozen' ? 'frozen' : (acc.status === 'dormant' ? 'dormant' : 'active')
   }));
   const backendTxs = toBackendTransactions(transactions);
+  if (backendAccounts.length === 0 || backendTxs.length === 0) {
+    return previousNotices;
+  }
+
   const R = detect({ accounts: backendAccounts, transactions: backendTxs });
   const nowMs = Date.parse(simulatedTime) || Date.now();
   const batch = runInterbankNotices({
@@ -97,15 +113,16 @@ function recomputeBackendNotices({ accounts, transactions, frozenAccounts, simul
   const prevById = new Map(previousNotices.map((n) => [n.noticeId, n]));
   const merged = batch.notices.map((n) => {
     const prev = prevById.get(n.noticeId);
-    if (!prev) return n;
+    const simHoldMs = simulatedHolds?.[n.accountId] ?? null;
     return {
       ...n,
-      status: prev.status && prev.status !== 'SENT' ? prev.status : n.status,
-      responses: prev.responses || []
+      simulatedHoldAtMs: simHoldMs,
+      status: prev?.status && prev.status !== 'SENT' ? prev.status : n.status,
+      responses: prev?.responses || []
     };
   });
 
-  // Keep any manually injected follow-up notices that aren't in the computed batch
+  // Preserve manually triggered follow-up notices linked via parentNoticeId
   const mergedIds = new Set(merged.map((n) => n.noticeId));
   for (const prev of previousNotices) {
     if (!mergedIds.has(prev.noticeId) && prev.parentNoticeId) {
@@ -116,7 +133,9 @@ function recomputeBackendNotices({ accounts, transactions, frozenAccounts, simul
 }
 
 /**
- * Centralized bankStore backed by shared data.json and live Person 1/2 engine outputs.
+ * Centralized bankStore compatible with P2 BankStore contract (getState, submitTransfer, subscribe, reset)
+ * while preserving F4 localStorage, BroadcastChannel, simulated clock, notices, and audit log.
+ * Clearly separates simulated dashboard holds (simulatedHolds) from real P2 freeze decisions (frozenAccounts).
  */
 export function createBankStore({
   storage = typeof window !== 'undefined' ? window.localStorage : null,
@@ -128,15 +147,25 @@ export function createBankStore({
   let channel = null;
   let auditQueue = Promise.resolve();
 
-  function buildInitialState() {
-    const accounts = normalizeSeedAccounts(clone(sharedData.accounts));
-    const transactions = normalizeSeedTransactions(clone(sharedData.transactions));
-    const simulatedTime = INITIAL_SIMULATED_TIME;
+  function buildInitialState(initialOverride = null) {
+    const src = initialOverride ?? sharedData;
+    const accounts = normalizeSeedAccounts(clone(Array.isArray(src.accounts) ? src.accounts : sharedData.accounts));
+    const transactions = normalizeSeedTransactions(
+      clone(Array.isArray(src.transactions) ? src.transactions : sharedData.transactions)
+    );
+    const simulatedTime = src.simulatedTime || computeMaxTxIso(transactions);
     const frozenAccounts = {};
+    for (const acc of accounts) {
+      if (acc.status === 'frozen') {
+        frozenAccounts[acc.accountId] = Date.parse(simulatedTime) || Date.now();
+      }
+    }
+    const simulatedHolds = {};
     const notices = recomputeBackendNotices({
       accounts,
       transactions,
       frozenAccounts,
+      simulatedHolds,
       simulatedTime
     });
 
@@ -145,6 +174,7 @@ export function createBankStore({
       transactions,
       simulatedTime,
       frozenAccounts,
+      simulatedHolds,
       notices,
       auditLog: [],
       thresholdConfig: { ...DEFAULT_DETECTION_CONFIG },
@@ -162,7 +192,9 @@ export function createBankStore({
           if (Array.isArray(parsed.accounts) && Array.isArray(parsed.transactions)) {
             return {
               ...buildInitialState(),
-              ...parsed
+              ...parsed,
+              simulatedHolds: parsed.simulatedHolds || {},
+              frozenAccounts: parsed.frozenAccounts || {}
             };
           }
         }
@@ -258,11 +290,26 @@ export function createBankStore({
     };
   }
 
-  function submitTransfer({ from, to, amount, channel: paymentChannel, note = '' }) {
+  function submitTransfer(transfer) {
+    if (!transfer || typeof transfer !== 'object') {
+      const res = { ok: false, tx: null, reason: 'Invalid transfer payload.' };
+      state = { ...state, lastTransferResult: res };
+      persistAndNotify();
+      return res;
+    }
+
+    const { from, to, amount, channel: paymentChannel, note = '' } = transfer;
     const numAmount = Number(amount);
 
-    if (!Number.isFinite(numAmount) || numAmount <= 0) {
-      const res = { ok: false, tx: null, reason: 'Transfer amount must be greater than zero.' };
+    if (typeof from !== 'string' || typeof to !== 'string' || !from || !to) {
+      const res = { ok: false, tx: null, reason: 'Sender and receiver account IDs are required.' };
+      state = { ...state, lastTransferResult: res };
+      persistAndNotify();
+      return res;
+    }
+
+    if (from === to) {
+      const res = { ok: false, tx: null, reason: 'Sender and receiver cannot be the same account.' };
       state = { ...state, lastTransferResult: res };
       persistAndNotify();
       return res;
@@ -279,15 +326,8 @@ export function createBankStore({
       return res;
     }
 
-    if (!from || !to) {
-      const res = { ok: false, tx: null, reason: 'Both sender and receiver accounts are required.' };
-      state = { ...state, lastTransferResult: res };
-      persistAndNotify();
-      return res;
-    }
-
-    if (from === to) {
-      const res = { ok: false, tx: null, reason: 'Sender and receiver cannot be the same account.' };
+    if (!Number.isFinite(numAmount) || numAmount <= 0) {
+      const res = { ok: false, tx: null, reason: 'Transfer amount must be greater than zero.' };
       state = { ...state, lastTransferResult: res };
       persistAndNotify();
       return res;
@@ -309,8 +349,20 @@ export function createBankStore({
       return res;
     }
 
-    if (sender.status === 'frozen' || sender.status === 'SIMULATED_HOLD') {
-      const res = { ok: false, tx: null, reason: `Sender account ${from} is under simulated hold/frozen.` };
+    // Distinguish real P2 engine freeze vs simulated dashboard hold
+    if (sender.status === 'frozen') {
+      const res = { ok: false, tx: null, reason: `Sender account ${from} is frozen (P2 engine freeze).` };
+      state = { ...state, lastTransferResult: res };
+      persistAndNotify();
+      return res;
+    }
+
+    if (sender.simulatedHold || sender.status === 'SIMULATED_HOLD') {
+      const res = {
+        ok: false,
+        tx: null,
+        reason: `Blocked by simulated dashboard hold on ${from} (demo hold, not a real bank freeze).`
+      };
       state = { ...state, lastTransferResult: res };
       persistAndNotify();
       return res;
@@ -366,11 +418,12 @@ export function createBankStore({
       accounts: nextAccounts,
       transactions: nextTransactions,
       frozenAccounts: state.frozenAccounts,
+      simulatedHolds: state.simulatedHolds,
       simulatedTime: txTimestamp,
       previousNotices: state.notices
     });
 
-    const result = { ok: true, tx };
+    const result = { ok: true, tx, reason: null };
     state = {
       ...state,
       accounts: nextAccounts,
@@ -419,6 +472,7 @@ export function createBankStore({
       accounts: state.accounts,
       transactions: nextTransactions,
       frozenAccounts: state.frozenAccounts,
+      simulatedHolds: state.simulatedHolds,
       simulatedTime: state.simulatedTime,
       previousNotices: state.notices
     });
@@ -436,6 +490,39 @@ export function createBankStore({
       details: { importedTxIds: freshRows.map((r) => r.txId) }
     });
     return freshRows.length;
+  }
+
+  /**
+   * Explicit P2 engine freeze action (distinct from dashboard SIMULATED_HOLD).
+   */
+  function applyEngineFreeze(accountId, freezeMs = Date.parse(state.simulatedTime), actor = 'P2-FREEZE-ENGINE') {
+    const ms = typeof freezeMs === 'number' && Number.isFinite(freezeMs) ? freezeMs : Date.now();
+    const nextFrozen = { ...(state.frozenAccounts || {}), [accountId]: ms };
+    const nextAccounts = state.accounts.map((acc) =>
+      (acc.accountId ?? acc.id) === accountId ? { ...acc, status: 'frozen' } : acc
+    );
+    const nextNotices = recomputeBackendNotices({
+      accounts: nextAccounts,
+      transactions: state.transactions,
+      frozenAccounts: nextFrozen,
+      simulatedHolds: state.simulatedHolds,
+      simulatedTime: state.simulatedTime,
+      previousNotices: state.notices
+    });
+    state = {
+      ...state,
+      accounts: nextAccounts,
+      frozenAccounts: nextFrozen,
+      notices: nextNotices
+    };
+    persistAndNotify();
+    queueAuditEvent({
+      actor,
+      action: 'P2_FREEZE_APPLIED',
+      targetId: accountId,
+      details: { freezeMs: ms }
+    });
+    return getState();
   }
 
   function respondToNotice({ noticeId, action, actingBank, actor = 'INV-DEMO-01', note = '', followUpNotice = null }) {
@@ -468,21 +555,26 @@ export function createBankStore({
 
     if (!updatedNotice) return null;
 
-    let nextFrozen = { ...(state.frozenAccounts || {}) };
+    let nextSimHolds = { ...(state.simulatedHolds || {}) };
     let nextAccounts = state.accounts;
     let finalNotices = nextNotices;
 
     if (nextStatus === 'SIMULATED_HOLD') {
       const targetAccId = updatedNotice.accountId ?? updatedNotice.toAccount;
       if (targetAccId) {
-        nextFrozen[targetAccId] = Date.parse(timestamp) || Date.now();
+        const holdMs = Date.parse(timestamp) || Date.now();
+        nextSimHolds[targetAccId] = holdMs;
+        // Record simulated dashboard hold WITHOUT setting P2 'frozen' status or frozenAccounts
         nextAccounts = state.accounts.map((acc) =>
-          (acc.accountId ?? acc.id) === targetAccId ? { ...acc, status: 'SIMULATED_HOLD' } : acc
+          (acc.accountId ?? acc.id) === targetAccId
+            ? { ...acc, status: 'SIMULATED_HOLD', simulatedHold: true, holdKind: 'SIMULATED_DASHBOARD_HOLD' }
+            : acc
         );
         finalNotices = recomputeBackendNotices({
           accounts: nextAccounts,
           transactions: state.transactions,
-          frozenAccounts: nextFrozen,
+          frozenAccounts: state.frozenAccounts,
+          simulatedHolds: nextSimHolds,
           simulatedTime: timestamp,
           previousNotices: nextNotices
         });
@@ -504,7 +596,7 @@ export function createBankStore({
       ...state,
       notices: finalNotices,
       accounts: nextAccounts,
-      frozenAccounts: nextFrozen
+      simulatedHolds: nextSimHolds
     };
     persistAndNotify();
 
@@ -522,6 +614,7 @@ export function createBankStore({
         caseId: updatedNotice.caseId,
         accountId: updatedNotice.accountId ?? updatedNotice.toAccount,
         actingBank: actingBank || updatedNotice.toBank || updatedNotice.branch,
+        holdKind: nextStatus === 'SIMULATED_HOLD' ? 'SIMULATED_DASHBOARD_HOLD' : null,
         note
       }
     });
@@ -587,10 +680,14 @@ export function createBankStore({
     return queueAuditEvent(payload);
   }
 
-  function resetDemo() {
-    state = buildInitialState();
+  function reset(initialOverride = null) {
+    state = buildInitialState(initialOverride);
     persistAndNotify();
     return getState();
+  }
+
+  function resetDemo() {
+    return reset(null);
   }
 
   function close() {
@@ -607,11 +704,13 @@ export function createBankStore({
     submitTransfer,
     advanceTime,
     addCsvTransactions,
+    applyEngineFreeze,
     respondToNotice,
     addIncomingNotice,
     updateThresholdConfig,
     updateCaseStatus,
     recordAuditEvent,
+    reset,
     resetDemo,
     flushAuditQueue: () => auditQueue,
     close

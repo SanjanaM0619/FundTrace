@@ -96,7 +96,7 @@ export function getTypologyLabel(ruleName) {
 export function maskAccountId(accountId) {
   if (!accountId || typeof accountId !== 'string') return '****';
   const trimmed = accountId.trim();
-  if (trimmed.length <= 4) {
+  if (trimmed.length <= 2) {
     return '*'.repeat(trimmed.length);
   }
   const dashIdx = trimmed.indexOf('-');
@@ -107,6 +107,9 @@ export function maskAccountId(accountId) {
       return `${prefix}${'*'.repeat(suffix.length)}`;
     }
     return `${prefix}${'*'.repeat(suffix.length - 2)}${suffix.slice(-2)}`;
+  }
+  if (trimmed.length <= 4) {
+    return `${'*'.repeat(trimmed.length - 2)}${trimmed.slice(-2)}`;
   }
   return `${'*'.repeat(trimmed.length - 4)}${trimmed.slice(-4)}`;
 }

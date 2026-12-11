@@ -91,33 +91,27 @@ export default function App() {
   const newAlertCaseIds = useMemo(() => new Set(liveAlerts.map((a) => a.caseId)), [liveAlerts]);
 
   function handleSimulateFollowUpNotice(actingBank) {
+    const trailIds =
+      detectionOutput.mlStatus?.ruleTrailIds?.length > 0
+        ? detectionOutput.mlStatus.ruleTrailIds
+        : detectionOutput.findings.flatMap((f) => f.evidenceTxIds || []);
+
+    const holds = detectionOutput.findings.flatMap((f) => f.holds || []);
+
     const external = fetchFollowUpNotices({
+      accounts: storeState.accounts,
+      transactions: storeState.transactions,
+      trailIds,
+      holds,
+      frozen: storeState.frozenAccounts,
+      nowMs: storeState.simulatedTime,
       notices: storeState.notices,
       actingBank,
       simulatedTime: storeState.simulatedTime
     });
     if (external.length > 0) {
-      external.forEach((n) => bankStore.addIncomingNotice(n, 'NOTICE_ENGINE'));
-      return;
+      bankStore.addIncomingNotice(external[0], 'NOTICE_ENGINE');
     }
-    const parent = storeState.notices[0];
-    bankStore.addIncomingNotice(
-      {
-        caseId: parent?.caseId || 'CASE-2026-001',
-        fromBank: parent?.toBank || 'Meridian Simulated Bank',
-        toBank: actingBank === parent?.toBank ? 'Horizon National Demo' : actingBank,
-        toAccount: 'ACC-1004',
-        txIds: ['TX-0003'],
-        timestamps: [storeState.simulatedTime],
-        amountSent: 92000,
-        provable: 55000,
-        contested: 37000,
-        reasons: ['PASS_THROUGH_RATIO', 'HOP_SPEED'],
-        status: 'SENT',
-        parentNoticeId: parent?.noticeId || 'NTC-1001'
-      },
-      'NOTICE_ADAPTER_MOCK'
-    );
   }
 
   return (

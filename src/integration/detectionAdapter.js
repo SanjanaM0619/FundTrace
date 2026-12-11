@@ -9,9 +9,17 @@ import { toBackendAccounts, toBackendTransactions } from './attributionAdapter.j
  */
 export const DEFAULT_DETECTION_CONFIG = {
   hopSpeedMaxMinutes: ENGINE_CONFIG.HOP_FAST_MIN ?? 60,
-  mixedInterleaveLimit: ENGINE_CONFIG.MIXED_INTERLEAVE_LIMIT ?? 2,
-  mixedRatio: ENGINE_CONFIG.MIXED_RATIO ?? 0.8
+  hopMaxBonus: ENGINE_CONFIG.HOP_MAX_BONUS ?? 10
 };
+
+export const UNSUPPORTED_FIXED_RULES_INFO = [
+  'Cycle detection: ≥ ₹1,00,000, 3–6 hops within 24h (fixed in src/detect.js)',
+  'Structuring (smurfing): ≥ 5 outbound transfers in [₹40,000, ₹50,000) within 24h (fixed in src/detect.js)',
+  'Dormant spike: > 180 inactive days & ≥ ₹2,00,000 24h inflow (fixed in src/detect.js)',
+  'KYC mismatch: trailing 30d inflow > 3× declared monthly income (fixed in src/detect.js)',
+  'Pass-through ratio: ≥ ₹2,00,000 inflow & sent/received ≥ 90% (fixed in src/detect.js)',
+  'Separability (MIXED_INTERLEAVE_LIMIT = 2, MIXED_RATIO = 0.8): module-level CONFIG inside detect() (fixed)'
+];
 
 let injectedEngine = null;
 let injectedScoreProvider = null;
@@ -117,8 +125,7 @@ export function runBackendDetectionEngine(accounts = [], transactions = [], conf
   const effectiveCfg = {
     ...ENGINE_CONFIG,
     HOP_FAST_MIN: config?.hopSpeedMaxMinutes ?? ENGINE_CONFIG.HOP_FAST_MIN,
-    MIXED_INTERLEAVE_LIMIT: config?.mixedInterleaveLimit ?? ENGINE_CONFIG.MIXED_INTERLEAVE_LIMIT,
-    MIXED_RATIO: config?.mixedRatio ?? ENGINE_CONFIG.MIXED_RATIO
+    HOP_MAX_BONUS: config?.hopMaxBonus ?? ENGINE_CONFIG.HOP_MAX_BONUS
   };
   const cases = groupCases(R, effectiveCfg);
   const timeGraph = buildTimeGraph(backendTxs, R.trailIds);

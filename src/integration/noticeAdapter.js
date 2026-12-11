@@ -130,14 +130,49 @@ export function runInterbankNotices({
 }
 
 /**
- * Compatibility helper invoked by App.jsx / BankInbox for fetching follow-up notices.
+ * Builds follow-up inter-bank notices cleanly using Person 2's buildInterbankNotices()
+ * when accounts, transactions, and trailIds context are supplied.
+ * Never throws TypeError if optional/incomplete context is passed.
  */
 export function fetchFollowUpNotices(context = {}) {
   if (!injectedNoticeEngine) return [];
-  if (context.accounts && context.transactions && context.trailIds) {
-    return runInterbankNotices(context).notices;
+  if (!Array.isArray(context.accounts) || !Array.isArray(context.transactions)) {
+    return [];
   }
-  const generated = injectedNoticeEngine(context);
-  const list = Array.isArray(generated) ? generated : generated?.notices || [];
-  return list.map((n) => normalizeNotice(n));
+  const trailSet = toTrailIdSet(context.trailIds);
+  if (trailSet.size === 0) {
+    return [];
+  }
+
+  const batch = runInterbankNotices({
+    accounts: context.accounts,
+    transactions: context.transactions,
+    trailIds: trailSet,
+    holds: context.holds,
+    frozen: context.frozen,
+    nowMs: context.nowMs ?? context.simulatedTime,
+    caseId: context.caseId ?? null
+  });
+
+  const existingIds = new Set((context.notices || []).map((n) => n.noticeId));
+  const actingBank = context.actingBank;
+  const candidates = batch.notices.filter((n) =>
+    actingBank && actingBank !== 'ALL' ? (n.toBank ?? n.bankName ?? n.branch) === actingBank : true
+  );
+  const pool = candidates.length > 0 ? candidates : batch.notices;
+  const fresh = pool.filter((n) => !existingIds.has(n.noticeId));
+  if (fresh.length > 0) return fresh;
+
+  const base = pool[0];
+  if (!base) return [];
+  const followSeq = (context.notices || []).length + 1;
+  return [
+    normalizeNotice({
+      ...base,
+      noticeId: `${base.noticeId}-FU${followSeq}`,
+      parentNoticeId: base.noticeId,
+      status: 'SENT',
+      summary: `Follow-up to ${base.noticeId}: ${base.summary || ''}`.trim()
+    })
+  ];
 }

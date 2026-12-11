@@ -108,7 +108,7 @@ export default function BankInbox({
 
         <button
           type="button"
-          onClick={() => onSimulateFollowUpNotice(actingBank === 'ALL' ? 'Meridian Simulated Bank' : actingBank)}
+          onClick={() => onSimulateFollowUpNotice(actingBank)}
           className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
         >
           <PlusCircle className="h-3.5 w-3.5" />
@@ -175,8 +175,15 @@ export default function BankInbox({
                       STATUS_STYLE[notice.status] || 'bg-slate-800 text-slate-200 border-slate-700'
                     }`}
                   >
-                    {notice.status}
+                    {notice.status === 'SIMULATED_HOLD'
+                      ? 'SIMULATED HOLD (Demo — Not Real Freeze)'
+                      : notice.status}
                   </span>
+                  {notice.frozenAtMs !== null && notice.frozenAtMs !== undefined && (
+                    <span className="rounded-full border border-rose-500/50 bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-200">
+                      P2 ENGINE FREEZE
+                    </span>
+                  )}
                 </div>
 
                 <button
