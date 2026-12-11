@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Cpu,
   GitBranch,
+  GitCompare,
   HelpCircle,
   Layers,
   Pause,
@@ -22,6 +23,7 @@ import {
 import { formatCurrency, maskAccountId } from '../utils/typology.js';
 import { buildTrailSteps, getNextReplayStep } from '../utils/trailReplay.js';
 import { MaskedAccountTag, TypologyBadge, useAccountInspect } from './TypologyBadge.jsx';
+import CounterfactualPanel from './CounterfactualPanel.jsx';
 
 export default function EvidenceView({ finding, accounts, transactions, onRecordAudit }) {
   const onInspectAccount = useAccountInspect();
@@ -716,6 +718,15 @@ export default function EvidenceView({ finding, accounts, transactions, onRecord
           >
             <HelpCircle className="h-3.5 w-3.5" /> Assumptions & Uncertainty
           </button>
+          <button
+            type="button"
+            onClick={() => setDetailTab('counterfactuals')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium ${
+              detailTab === 'counterfactuals' ? 'bg-indigo-500/20 text-indigo-300' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <GitCompare className="h-3.5 w-3.5" /> Counterfactuals
+          </button>
         </div>
 
         {detailTab === 'facts' && (
@@ -830,6 +841,13 @@ export default function EvidenceView({ finding, accounts, transactions, onRecord
               </ul>
             </div>
           </div>
+        )}
+        {detailTab === 'counterfactuals' && (
+          <CounterfactualPanel
+            finding={finding}
+            accounts={accounts}
+            transactions={transactions}
+          />
         )}
       </div>
     </div>

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   FileSpreadsheet,
   FileText,
+  FlaskConical,
   Inbox,
   ListOrdered,
   Network,
@@ -16,6 +17,7 @@ import LienPacket from './LienPacket.jsx';
 import CsvUpload from './CsvUpload.jsx';
 import ThresholdControls from './ThresholdControls.jsx';
 import AuditLog from './AuditLog.jsx';
+import FraudGymPanel from './FraudGymPanel.jsx';
 import { formatCurrency } from '../utils/typology.js';
 
 const NAV_ITEMS = [
@@ -24,6 +26,7 @@ const NAV_ITEMS = [
   { id: 'report', label: 'Report', icon: FileText },
   { id: 'inbox', label: 'Bank Inbox', icon: Inbox },
   { id: 'packet', label: 'Lien Packet', icon: FileSpreadsheet },
+  { id: 'gym', label: 'Fraud Gym', icon: FlaskConical },
   { id: 'controls', label: 'CSV & Rules', icon: SlidersHorizontal },
   { id: 'audit', label: 'Audit Log', icon: ShieldCheck }
 ];
@@ -225,6 +228,14 @@ export default function InvestigatorDashboard({
             selectedNoticeId={selectedNoticeId}
             onSelectNoticeId={setSelectedNoticeId}
             simulatedTime={simulatedTime}
+          />
+        )}
+
+        {activeTab === 'gym' && (
+          <FraudGymPanel
+            accounts={accounts}
+            transactions={transactions}
+            onRecordAudit={onRecordAudit}
           />
         )}
 
