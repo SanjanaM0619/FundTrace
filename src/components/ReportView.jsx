@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { formatReportAsMarkdown, generateInvestigationReport } from '../report.js';
 import { getAttributionEnvelope, getMinimumFreezeSet } from '../integration/attributionAdapter.js';
-import { formatCurrency, maskAccountId } from '../utils/typology.js';
+import { formatAccountDisplayLabel, formatCurrency, maskAccountId } from '../utils/typology.js';
 import { TypologyBadge } from './TypologyBadge.jsx';
 
 export default function ReportView({
@@ -146,7 +146,7 @@ export default function ReportView({
                 <tr key={tx.txId}>
                   <td className="px-3 py-1.5 font-mono text-cyan-300">{tx.txId}</td>
                   <td className="px-3 py-1.5 font-mono">
-                    {maskAccountId(tx.from)} → {maskAccountId(tx.to)}
+                    {formatAccountDisplayLabel(tx.from)} → {formatAccountDisplayLabel(tx.to)}
                   </td>
                   <td className="px-3 py-1.5">{tx.channel}</td>
                   <td className="px-3 py-1.5 text-right font-mono font-semibold text-white">

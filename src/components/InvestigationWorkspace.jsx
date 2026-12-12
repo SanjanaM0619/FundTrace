@@ -81,18 +81,21 @@ export default function InvestigationWorkspace({
   transactions = [],
   findings = [],
   paydemoState = null,
+  reported1930Accounts = null,
+  auditLog = [],
   decisionStore = proportionateDecisionStore,
   onSelectAccount = null,
   onBackToEvidence,
   onOpenCustomerPortal = null,
   onExitPortal = null,
+  onToggle1930Report = null,
   onRecordAudit = null
 }) {
   const [selectedAccountId, setSelectedAccountId] = useState(initialAccountId);
   const [scope, setScope] = useState('global'); // 'global' | 'case'
   const [accountFilterMode, setAccountFilterMode] = useState('flagged'); // 'flagged' | 'all'
   const [accountSearch, setAccountSearch] = useState('');
-  const [has1930Complaint, setHas1930Complaint] = useState(false);
+  const [local1930Map, setLocal1930Map] = useState({});
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [copiedNotice, setCopiedNotice] = useState(false);
 
@@ -131,6 +134,30 @@ export default function InvestigationWorkspace({
   useEffect(() => () => stopSpeaking(), []);
 
   const activeAccountId = selectedAccountId || initialAccountId || '';
+  const has1930Complaint = useMemo(() => {
+    if (!activeAccountId) return false;
+    if (
+      reported1930Accounts &&
+      typeof reported1930Accounts === 'object' &&
+      Object.prototype.hasOwnProperty.call(reported1930Accounts, activeAccountId)
+    ) {
+      return Boolean(reported1930Accounts[activeAccountId]?.reported);
+    }
+    if (Array.isArray(auditLog) && auditLog.length > 0) {
+      let found = null;
+      for (const entry of auditLog) {
+        if (entry?.targetId !== activeAccountId) continue;
+        if (entry.action === 'NCRP_1930_REPORTED') found = true;
+        else if (entry.action === 'NCRP_1930_CLEARED') found = false;
+      }
+      if (found !== null) return found;
+    }
+    if (Object.prototype.hasOwnProperty.call(local1930Map, activeAccountId)) {
+      return Boolean(local1930Map[activeAccountId]);
+    }
+    return false;
+  }, [activeAccountId, reported1930Accounts, auditLog, local1930Map]);
+
   const accountObj = useMemo(
     () => accounts.find((a) => (a.accountId ?? a.id) === activeAccountId) || null,
     [accounts, activeAccountId]
@@ -270,7 +297,10 @@ export default function InvestigationWorkspace({
     if (selectedAction === 'LOWER_HOLD_TO_PROVABLE' && !canLowerToProvable) {
       setSelectedAction('PROPORTIONATE_HOLD_CONFIRMED');
     }
-  }, [selectedAction, canLowerToProvable]);
+    if (selectedAction === 'ADVISORY_FULL_HOLD_OVERRIDE' && balanceHistoryUnavailable) {
+      setSelectedAction('PROPORTIONATE_HOLD_CONFIRMED');
+    }
+  }, [selectedAction, canLowerToProvable, balanceHistoryUnavailable]);
 
   const activeHold =
     selectedAction === 'LOWER_HOLD_TO_PROVABLE'
@@ -296,24 +326,44 @@ export default function InvestigationWorkspace({
     return Array.isArray(seedTxIds) ? seedTxIds : [];
   }, [ledgerSteps, seedTxIds]);
 
-  const generatedNotice = useMemo(
-    () =>
-      buildProportionateNotice(
-        {
-          holderName: accountMeta?.holderName || accountObj?.holderName || activeAccountId,
-          name: accountMeta?.holderName || accountObj?.holderName || activeAccountId,
-          bank: accountMeta?.bank || accountObj?.bankName || 'Simulated Bank',
-          bankName: accountMeta?.bank || accountObj?.bankName || 'Simulated Bank'
-        },
-        {
-          hold: activeHold,
-          free: activeFree,
-          balance: holdSummary.balance
-        },
-        involvedTxIds
-      ),
-    [accountMeta, accountObj, activeAccountId, activeHold, activeFree, holdSummary.balance, involvedTxIds]
-  );
+  const generatedNotice = useMemo(() => {
+    const holderName = accountMeta?.holderName || accountObj?.holderName || activeAccountId;
+    const bankName = accountMeta?.bank || accountObj?.bankName || 'Simulated Bank';
+    if (balanceHistoryUnavailable) {
+      const idList = involvedTxIds.length > 0 ? involvedTxIds.join(', ') : 'None';
+      return [
+        `Notice for ${holderName} (${bankName}):`,
+        `Held amount: ${formatInr(activeHold)} | Available to use: Unavailable (Total balance: Unavailable).`,
+        activeHold > 0
+          ? `Reason: PayDemo account balance history is unavailable. Under our stated model (Lowest Intermediate Balance Rule), at most ${formatInr(activeHold)} is linked to transaction(s) ${idList}.`
+          : `No suspicious funds are held under our stated model (Transactions reviewed: ${idList}).`,
+        `The bank officer makes the final decision. (SIMULATED – no real money)`
+      ].join('\n');
+    }
+    return buildProportionateNotice(
+      {
+        holderName,
+        name: holderName,
+        bank: bankName,
+        bankName
+      },
+      {
+        hold: activeHold,
+        free: activeFree,
+        balance: holdSummary.balance
+      },
+      involvedTxIds
+    );
+  }, [
+    accountMeta,
+    accountObj,
+    activeAccountId,
+    activeHold,
+    activeFree,
+    holdSummary.balance,
+    involvedTxIds,
+    balanceHistoryUnavailable
+  ]);
 
   const storageStatus = useMemo(
     () => decisionStore?.getStorageStatus?.() ?? null,
@@ -870,10 +920,10 @@ export default function InvestigationWorkspace({
                   </div>
                   <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-2.5">
                     <div className="text-[10px] text-slate-400">Lowest Balance</div>
-                    <div className="mt-0.5 font-mono text-sm font-bold text-slate-200">
-                      {formatInr(holdSummary.lowestBalance)}
+                    <div data-testid="workspace-lowest-balance" className="mt-0.5 font-mono text-sm font-bold text-slate-200">
+                      {balanceHistoryUnavailable ? 'Unavailable' : formatInr(holdSummary.lowestBalance)}
                     </div>
-                    {holdSummary.lowestTxId && (
+                    {!balanceHistoryUnavailable && holdSummary.lowestTxId && (
                       <div className="text-[10px] font-mono text-slate-400">
                         @ {holdSummary.lowestTxId}
                       </div>
@@ -955,8 +1005,8 @@ export default function InvestigationWorkspace({
                     data-testid="workspace-1930-report-btn"
                     onClick={() => {
                       const next = !has1930Complaint;
-                      setHas1930Complaint(next);
-                      onRecordAudit?.({
+                      setLocal1930Map((prev) => ({ ...prev, [activeAccountId]: next }));
+                      const payload = {
                         actor: 'INVESTIGATOR',
                         action: next ? 'NCRP_1930_REPORTED' : 'NCRP_1930_CLEARED',
                         targetId: activeAccountId,
@@ -965,7 +1015,17 @@ export default function InvestigationWorkspace({
                           recommendedHold: holdSummary.hold,
                           provable: holdSummary.provable
                         }
-                      });
+                      };
+                      if (typeof onToggle1930Report === 'function') {
+                        onToggle1930Report({
+                          accountId: activeAccountId,
+                          reported: next,
+                          actor: 'INVESTIGATOR',
+                          details: payload.details
+                        });
+                      } else {
+                        onRecordAudit?.(payload);
+                      }
                     }}
                     className={`rounded-xl border px-3 py-1.5 text-[11px] font-semibold transition ${
                       has1930Complaint
@@ -1012,7 +1072,9 @@ export default function InvestigationWorkspace({
                   </div>
                   <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-2.5">
                     <div className="text-[10px] text-emerald-200">Free to Customer</div>
-                    <div className="font-mono text-sm font-bold text-emerald-300">{formatInr(holdSummary.free)}</div>
+                    <div data-testid="workspace-free-amount" className="font-mono text-sm font-bold text-emerald-300">
+                      {balanceHistoryUnavailable ? 'Unavailable' : formatInr(holdSummary.free)}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1039,18 +1101,26 @@ export default function InvestigationWorkspace({
               <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-3.5 space-y-1.5">
                 <div className="text-[10px] font-semibold uppercase text-rose-300">Naive Option 1</div>
                 <div className="text-sm font-bold text-white">Freeze Everything</div>
-                <div className="font-mono text-lg font-bold text-rose-300">{formatInr(positiveBalance)}</div>
+                <div data-testid="workspace-freeze-everything-amount" className="font-mono text-lg font-bold text-rose-300">
+                  {balanceHistoryUnavailable ? 'Unavailable' : formatInr(positiveBalance)}
+                </div>
                 <p className="text-[11px] text-slate-400">
-                  Locks 100% of customer positive equity (Free: {formatInr(0)}). Blocks clean salary &amp; household funds ({formatInr(Math.max(0, positiveBalance - holdSummary.hold))} excess over multi-hop bound).
+                  {balanceHistoryUnavailable
+                    ? 'Total equity unavailable from PayDemo feed — cannot compute full-balance freeze without verified balance.'
+                    : `Locks 100% of customer positive equity (Free: ${formatInr(0)}). Blocks clean salary & household funds (${formatInr(Math.max(0, positiveBalance - holdSummary.hold))} excess over multi-hop bound).`}
                 </p>
               </div>
 
               <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-3.5 space-y-1.5">
                 <div className="text-[10px] font-semibold uppercase text-amber-300">Naive Option 2</div>
                 <div className="text-sm font-bold text-white">Hold Full Credited Amount</div>
-                <div className="font-mono text-lg font-bold text-amber-300">{formatInr(naiveFullCreditedHold)}</div>
+                <div className="font-mono text-lg font-bold text-amber-300">
+                  {balanceHistoryUnavailable
+                    ? formatInr(holdSummary.creditedSuspicious)
+                    : formatInr(naiveFullCreditedHold)}
+                </div>
                 <p className="text-[11px] text-slate-400">
-                  Holds cumulative incoming suspicious credits capped at balance, ignoring legitimate outbound spending (FIFO estimate: {formatInr(policies?.fifo)}).
+                  Holds cumulative incoming suspicious credits{balanceHistoryUnavailable ? ' (total balance unavailable)' : ' capped at balance'}, ignoring legitimate outbound spending (FIFO estimate: {formatInr(policies?.fifo)}).
                 </p>
               </div>
 
@@ -1059,7 +1129,10 @@ export default function InvestigationWorkspace({
                 <div className="text-sm font-bold text-white">FundTrace (LIBR Range)</div>
                 <div className="font-mono text-lg font-bold text-cyan-200">{formatInr(holdSummary.hold)}</div>
                 <p className="text-[11px] text-cyan-100/80">
-                  Proven range [{formatInr(holdSummary.provable)}..{formatInr(holdSummary.hold)}], LIBR {formatInr(policies?.libr)}. Unlocks {formatInr(holdSummary.free)} for legitimate customer use.
+                  Proven range [{formatInr(holdSummary.provable)}..{formatInr(holdSummary.hold)}], LIBR {formatInr(policies?.libr)}.{' '}
+                  {balanceHistoryUnavailable
+                    ? 'Clean balance: Unavailable.'
+                    : `Unlocks ${formatInr(holdSummary.free)} for legitimate customer use.`}
                 </p>
               </div>
             </section>
@@ -1085,7 +1158,9 @@ export default function InvestigationWorkspace({
 
                 <div className="space-y-1.5">
                   {DECISION_OPTIONS.map((opt) => {
-                    const disabled = opt.id === 'LOWER_HOLD_TO_PROVABLE' && !canLowerToProvable;
+                    const disabled =
+                      (opt.id === 'LOWER_HOLD_TO_PROVABLE' && !canLowerToProvable) ||
+                      (opt.id === 'ADVISORY_FULL_HOLD_OVERRIDE' && balanceHistoryUnavailable);
                     return (
                       <label
                         key={opt.id}
@@ -1124,7 +1199,9 @@ export default function InvestigationWorkspace({
                   </div>
                   <div>
                     <div className="text-[10px] text-slate-400">Free</div>
-                    <div className="font-mono font-bold text-emerald-300">{formatInr(activeFree)}</div>
+                    <div data-testid="workspace-decision-free" className="font-mono font-bold text-emerald-300">
+                      {balanceHistoryUnavailable ? 'Unavailable' : formatInr(activeFree)}
+                    </div>
                   </div>
                 </div>
 
@@ -1271,7 +1348,12 @@ export default function InvestigationWorkspace({
                       Min..Max: <strong>{formatInr(inspectedStep.minBefore)}..{formatInr(inspectedStep.maxBefore)}</strong> →{' '}
                       <strong className="text-cyan-200">{formatInr(inspectedStep.minAfter)}..{formatInr(inspectedStep.maxAfter)}</strong>
                     </span>
-                    <span>Balance: <strong>{formatInr(inspectedStep.balanceAfter)}</strong></span>
+                    <span>
+                      Balance:{' '}
+                      <strong data-testid="workspace-snapshot-balance">
+                        {balanceHistoryUnavailable ? 'Unavailable' : formatInr(inspectedStep.balanceAfter)}
+                      </strong>
+                    </span>
                     <span>LIBR: <strong>{formatInr(inspectedStep.librAfter)}</strong></span>
                     <button
                       type="button"
@@ -1382,7 +1464,7 @@ export default function InvestigationWorkspace({
                               {formatInr(step.minAfter)}..{formatInr(step.maxAfter)}
                             </td>
                             <td className="px-3 py-2 text-right font-mono text-slate-200 whitespace-nowrap">
-                              {formatInr(step.balanceAfter)}
+                              {balanceHistoryUnavailable ? 'Unavailable' : formatInr(step.balanceAfter)}
                             </td>
                             <td className="px-3 py-2 text-right font-mono text-cyan-200 whitespace-nowrap">
                               {formatInr(step.librAfter)}

@@ -246,6 +246,7 @@ export function createBankStore({
       simulatedHolds,
       notices,
       auditLog: [],
+      reported1930Accounts: {},
       thresholdConfig: { ...DEFAULT_DETECTION_CONFIG },
       caseStatuses: {},
       lastTransferResult: null
@@ -265,7 +266,11 @@ export function createBankStore({
               accounts: normalizeSeedAccounts(parsed.accounts),
               transactions: normalizeSeedTransactions(parsed.transactions),
               simulatedHolds: parsed.simulatedHolds || {},
-              frozenAccounts: parsed.frozenAccounts || {}
+              frozenAccounts: parsed.frozenAccounts || {},
+              reported1930Accounts:
+                parsed.reported1930Accounts && typeof parsed.reported1930Accounts === 'object'
+                  ? parsed.reported1930Accounts
+                  : reconstructReported1930FromAudit(parsed.auditLog)
             };
             syncRuntimeCounters(loaded.transactions, null);
             return loaded;
@@ -328,7 +333,41 @@ export function createBankStore({
     }
   }
 
+  function reconstructReported1930FromAudit(auditEntries = []) {
+    const out = {};
+    for (const entry of Array.isArray(auditEntries) ? auditEntries : []) {
+      if (!entry?.targetId) continue;
+      if (entry.action === 'NCRP_1930_REPORTED') {
+        out[entry.targetId] = {
+          reported: true,
+          reportedAt: entry.timestamp || null,
+          actor: entry.actor || 'INVESTIGATOR'
+        };
+      } else if (entry.action === 'NCRP_1930_CLEARED') {
+        delete out[entry.targetId];
+      }
+    }
+    return out;
+  }
+
   function queueAuditEvent({ actor = 'INV-DEMO-01', action, targetId = null, details = null }) {
+    if (targetId && (action === 'NCRP_1930_REPORTED' || action === 'NCRP_1930_CLEARED')) {
+      const nextReported = { ...(state.reported1930Accounts || {}) };
+      if (action === 'NCRP_1930_REPORTED') {
+        nextReported[targetId] = {
+          reported: true,
+          reportedAt: state.simulatedTime,
+          actor
+        };
+      } else {
+        delete nextReported[targetId];
+      }
+      state = {
+        ...state,
+        reported1930Accounts: nextReported
+      };
+      persistAndNotify({ broadcast: true });
+    }
     const timestamp = state.simulatedTime;
     const expectedGeneration = generation;
     auditQueue = auditQueue.then(async () => {
@@ -747,6 +786,23 @@ export function createBankStore({
     return queueAuditEvent(payload);
   }
 
+  function report1930Account({
+    accountId,
+    reported = true,
+    actor = 'INVESTIGATOR',
+    details = null
+  }) {
+    if (!accountId) {
+      return Promise.resolve(null);
+    }
+    return queueAuditEvent({
+      actor,
+      action: reported ? 'NCRP_1930_REPORTED' : 'NCRP_1930_CLEARED',
+      targetId: accountId,
+      details: details || { advisoryOnly: true, reported }
+    });
+  }
+
   function reset(initialOverride) {
     generation += 1;
     state = buildInitialState(initialOverride === undefined ? null : initialOverride);
@@ -778,6 +834,7 @@ export function createBankStore({
     updateThresholdConfig,
     updateCaseStatus,
     recordAuditEvent,
+    report1930Account,
     reset,
     resetDemo,
     flushAuditQueue: () => auditQueue,

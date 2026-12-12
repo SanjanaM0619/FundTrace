@@ -1,4 +1,10 @@
-import { getTypologyLabel, maskAccountId, formatCurrency, resolveTypology } from './utils/typology.js';
+import {
+  formatAccountDisplayLabel,
+  formatCurrency,
+  getTypologyLabel,
+  maskAccountId,
+  resolveTypology
+} from './utils/typology.js';
 
 /**
  * F5 – Deterministic Investigation Report generator (no LLM narratives).
@@ -62,7 +68,7 @@ export function generateInvestigationReport({
 
   if (provable > 0 && minFreezeSet?.accounts?.length) {
     suggestedActions.push(
-      `Place simulated preventive hold up to provable floor (${formatCurrency(provable)}) across minimum freeze set: ${minFreezeSet.accounts.map(maskAccountId).join(', ')}.`
+      `Place simulated preventive hold up to provable floor (${formatCurrency(provable)}) across minimum freeze set: ${minFreezeSet.accounts.map((id) => formatAccountDisplayLabel(id)).join(', ')}.`
     );
   }
   if (contested > 0) {
@@ -72,17 +78,17 @@ export function generateInvestigationReport({
   }
   if (reasonSet.has('KYC_MISMATCH')) {
     suggestedActions.push(
-      `Escalate KYC re-verification for ${maskAccountId(finding.accountId)} (current tier: ${account?.kycTier || 'UNKNOWN'}).`
+      `Escalate KYC re-verification for ${formatAccountDisplayLabel(finding.accountId, account)} (current tier: ${account?.kycTier || 'UNKNOWN'}).`
     );
   }
   if (reasonSet.has('DORMANT_SPIKE')) {
     suggestedActions.push(
-      `Confirm customer authorization on reactivated account ${maskAccountId(finding.accountId)} to rule out account takeover.`
+      `Confirm customer authorization on reactivated account ${formatAccountDisplayLabel(finding.accountId, account)} to rule out account takeover.`
     );
   }
   if (reasonSet.has('CYCLE_LOOP')) {
     suggestedActions.push(
-      `Coordinate multi-bank lien packets across cycle counterparties (${(finding.relatedAccountIds || []).map(maskAccountId).join(' -> ')}).`
+      `Coordinate multi-bank lien packets across cycle counterparties (${(finding.relatedAccountIds || []).map((id) => formatAccountDisplayLabel(id)).join(' -> ')}).`
     );
   }
   if (suggestedActions.length === 0) {
@@ -105,20 +111,21 @@ export function generateInvestigationReport({
     },
     accountDetails: {
       accountId: finding.accountId,
-      maskedAccountId: maskAccountId(finding.accountId),
+      maskedAccountId: formatAccountDisplayLabel(finding.accountId, account),
       holderName: account?.holderName || 'Unavailable',
       bankName: account?.bankName || 'Unknown Bank',
       branch: account?.branch || 'Unknown Branch',
       kycTier: account?.kycTier || 'UNKNOWN',
       accountType: account?.accountType || 'UNKNOWN',
-      balance: account?.balance ?? envelope?.balance ?? 0,
+      balance: account?.balanceAvailable === false ? null : account?.balance ?? envelope?.balance ?? 0,
+      balanceAvailable: account?.balanceAvailable !== false,
       accountStatus: account?.status || 'UNKNOWN'
     },
     observedFacts: {
       transactionEvidence: evidenceTransactions,
       relatedAccountIds: (finding.relatedAccountIds || []).map((id) => ({
         raw: id,
-        masked: maskAccountId(id)
+        masked: formatAccountDisplayLabel(id)
       })),
       supportingWitnessRecords: {
         witnessMin: witnessMinRecords,
@@ -168,12 +175,12 @@ export function formatReportAsMarkdown(report) {
     `- **Account:** ${report.accountDetails.maskedAccountId} (${report.accountDetails.holderName})`,
     `- **Institution:** ${report.accountDetails.bankName} — ${report.accountDetails.branch}`,
     `- **KYC / Type:** ${report.accountDetails.kycTier} / ${report.accountDetails.accountType}`,
-    `- **Current Balance:** ${formatCurrency(report.accountDetails.balance)}`,
+    `- **Current Balance:** ${report.accountDetails.balanceAvailable === false ? 'Unavailable' : formatCurrency(report.accountDetails.balance)}`,
     ``,
     `## 2. Observed Facts — Transaction Evidence`,
     ...report.observedFacts.transactionEvidence.map(
       (tx) =>
-        `- \`${tx.txId}\` | ${tx.timestamp} | ${maskAccountId(tx.from)} -> ${maskAccountId(tx.to)} | ${formatCurrency(tx.amount)} (${tx.channel})`
+        `- \`${tx.txId}\` | ${tx.timestamp} | ${formatAccountDisplayLabel(tx.from)} -> ${formatAccountDisplayLabel(tx.to)} | ${formatCurrency(tx.amount)} (${tx.channel})`
     ),
     ``,
     `### Supporting Witness Records`,
@@ -196,7 +203,7 @@ export function formatReportAsMarkdown(report) {
           `- **Provable:** ${formatCurrency(report.attributionResults.bands.provable)}`,
           `- **Contested:** ${formatCurrency(report.attributionResults.bands.contested)}`,
           `- **Unlinked:** ${formatCurrency(report.attributionResults.bands.unlinked)}`,
-          `- **Min Freeze Set:** ${report.attributionResults.minFreezeSet?.accounts?.map(maskAccountId).join(', ') || 'N/A'} (Cut: ${formatCurrency(report.attributionResults.minFreezeSet?.cutValue ?? 0)})`
+          `- **Min Freeze Set:** ${report.attributionResults.minFreezeSet?.accounts?.map((id) => formatAccountDisplayLabel(id)).join(', ') || 'N/A'} (Cut: ${formatCurrency(report.attributionResults.minFreezeSet?.cutValue ?? 0)})`
         ].join('\n')
       : '- No attribution envelope supplied.',
     ``,

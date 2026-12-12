@@ -2,7 +2,8 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import sharedData from '../src/data/data.json';
-import { bankStore } from '../src/bankStore.js';
+import { bankStore, createBankStore } from '../src/bankStore.js';
+import { formatReportAsMarkdown, generateInvestigationReport } from '../src/report.js';
 import { runDetectionIntegration } from '../src/integration/detectionAdapter.js';
 import { buildPriorityQueue } from '../src/integration/priorityAdapter.js';
 import {
@@ -23,6 +24,7 @@ import InvestigatorDashboard from '../src/components/InvestigatorDashboard.jsx';
 import TransactionLedgerView from '../src/components/TransactionLedgerView.jsx';
 import AccountDetailModal from '../src/components/AccountDetailModal.jsx';
 import InvestigationWorkspace from '../src/components/InvestigationWorkspace.jsx';
+import ReportView from '../src/components/ReportView.jsx';
 import { AccountInspectContext } from '../src/components/TypologyBadge.jsx';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -575,5 +577,178 @@ describe('Demo Features 1, 2, 3 Verification Suite', () => {
     expect(container.textContent).toContain('ravi@canara');
     expect(container.textContent).toContain('PD-PH101');
     expect(container.textContent).not.toContain('Sunita Acharya'); // Baseline accounts isolated
+  });
+
+  it('Audit Fixes 1-3 regression: renders Unavailable for missing PayDemo balances everywhere, persists 1930 NCRP across reload, and displays actual PayDemo UPIs in ReportView & Markdown', async () => {
+    // 1. Unavailable PayDemo balance handling in AccountDetailModal & InvestigationWorkspace
+    const pdNoBalStore = createPayDemoStore({ storage: null });
+    pdNoBalStore.ingestBatch({
+      transactions: [
+        {
+          txnId: 'NB101',
+          fromUpi: 'ravi@canara',
+          toUpi: 'anita@sbi',
+          amountPaise: 50000,
+          timestamp: '2026-12-12T08:00:00Z',
+          status: 'SUCCESS',
+          channel: 'UPI'
+        }
+      ],
+      syncTimestamp: '2026-12-12T08:00:05Z'
+    });
+    const pdNoBalState = pdNoBalStore.getState();
+    const raviNoBal = pdNoBalState.accounts.find((a) => a.accountId === 'PD-ravi@canara');
+    expect(raviNoBal.balanceAvailable).toBe(false);
+
+    await act(async () => {
+      root.render(
+        React.createElement(AccountDetailModal, {
+          accountId: 'PD-ravi@canara',
+          accounts: pdNoBalState.accounts,
+          transactions: pdNoBalState.settledTransactions,
+          findings: [],
+          notices: [],
+          auditLog: [],
+          onClose: () => {},
+          onSelectAccount: () => {}
+        })
+      );
+    });
+    expect(container.textContent).toContain('Unavailable');
+    expect(container.textContent).not.toContain('Balance₹0');
+
+    const memDecisionStore = createProportionateDecisionStore({ storage: null });
+    await act(async () => {
+      root.render(
+        React.createElement(InvestigationWorkspace, {
+          accountId: 'PD-ravi@canara',
+          accounts: pdNoBalState.accounts,
+          transactions: pdNoBalState.settledTransactions,
+          findings: [],
+          decisionStore: memDecisionStore,
+          onBackToEvidence: () => {}
+        })
+      );
+    });
+    expect(container.querySelector('[data-testid="workspace-lowest-balance"]').textContent).toBe('Unavailable');
+    expect(container.querySelector('[data-testid="workspace-free-amount"]').textContent).toBe('Unavailable');
+    expect(container.querySelector('[data-testid="workspace-freeze-everything-amount"]').textContent).toBe('Unavailable');
+    expect(container.querySelector('[data-testid="workspace-decision-free"]').textContent).toBe('Unavailable');
+    expect(container.querySelector('[data-testid="workspace-snapshot-balance"]').textContent).toBe('Unavailable');
+    expect(container.querySelector('[data-testid="advisory-customer-notice"]').textContent).toContain(
+      'Available to use: Unavailable (Total balance: Unavailable)'
+    );
+    expect(container.querySelector('[data-testid="action-option-ADVISORY_FULL_HOLD_OVERRIDE"]').disabled).toBe(true);
+
+    // 2. Persist 1930 NCRP reporting status across unmount/remount and store reload
+    const mapStorage = new Map();
+    const persistStorage = {
+      getItem: (k) => (mapStorage.has(k) ? mapStorage.get(k) : null),
+      setItem: (k, v) => mapStorage.set(k, String(v)),
+      removeItem: (k) => mapStorage.delete(k)
+    };
+    const testBankStore = createBankStore({
+      storage: persistStorage,
+      storageKey: 'test_1930_persist',
+      enableBroadcast: false
+    });
+    const initState = testBankStore.getState();
+    const det = runDetectionIntegration({
+      accounts: initState.accounts,
+      transactions: initState.transactions
+    });
+
+    function Persist1930Harness({ storeInst }) {
+      const [st, setSt] = React.useState(() => storeInst.getState());
+      React.useEffect(() => storeInst.subscribe(setSt), [storeInst]);
+      return React.createElement(InvestigationWorkspace, {
+        accountId: 'A05',
+        accounts: st.accounts,
+        transactions: st.transactions,
+        findings: det.findings,
+        reported1930Accounts: st.reported1930Accounts,
+        auditLog: st.auditLog,
+        decisionStore: memDecisionStore,
+        onToggle1930Report: (payload) => storeInst.report1930Account(payload),
+        onBackToEvidence: () => {}
+      });
+    }
+
+    await act(async () => {
+      root.render(React.createElement(Persist1930Harness, { storeInst: testBankStore }));
+    });
+    expect(container.querySelector('[data-testid="workspace-1930-report-btn"]').textContent).toContain('Report 1930 NCRP');
+    await act(async () => {
+      container.querySelector('[data-testid="workspace-1930-report-btn"]').click();
+    });
+    await act(async () => {
+      await testBankStore.flushAuditQueue();
+    });
+    expect(container.querySelector('[data-testid="workspace-1930-report-btn"]').textContent).toContain('1930 NCRP Reported');
+    expect(testBankStore.getState().auditLog.some((e) => e.action === 'NCRP_1930_REPORTED' && e.targetId === 'A05')).toBe(true);
+
+    // Simulate page reload by mounting a fresh bankStore instance backed by the same storage
+    const reloadedStore = createBankStore({
+      storage: persistStorage,
+      storageKey: 'test_1930_persist',
+      enableBroadcast: false
+    });
+    await act(async () => {
+      root.render(React.createElement('div', null));
+    });
+    await act(async () => {
+      root.render(React.createElement(Persist1930Harness, { storeInst: reloadedStore }));
+    });
+    expect(container.querySelector('[data-testid="workspace-1930-report-btn"]').textContent).toContain('1930 NCRP Reported');
+    expect(container.querySelector('[data-testid="advisory-customer-notice"]').textContent).toContain('1930 NCRP');
+
+    // 3. ReportView & formatReportAsMarkdown display unmasked PayDemo UPI handles while preserving Baseline masking
+    const pdReportStore = createPayDemoStore({ storage: null });
+    pdReportStore.ingestBatch({
+      users: [
+        { upi: 'ravi@canara', name: 'Ravi', bank: 'Canara', balance: 50000 },
+        { upi: 'anita@sbi', name: 'Anita', bank: 'SBI', balance: 40000 }
+      ],
+      transactions: [
+        { txnId: 'RP1', fromUpi: 'ravi@canara', toUpi: 'anita@sbi', amountPaise: 50000, timestamp: '2026-12-12T08:10:00Z', status: 'SUCCESS' },
+        { txnId: 'RP2', fromUpi: 'anita@sbi', toUpi: 'ravi@canara', amountPaise: 50000, timestamp: '2026-12-12T08:12:00Z', status: 'SUCCESS' }
+      ]
+    });
+    const pdRepState = pdReportStore.getState();
+    const pdDet = runSourceAwareDetection({
+      baselineAccounts: initState.accounts,
+      baselineTransactions: initState.transactions,
+      paydemoAccounts: pdRepState.accounts,
+      paydemoTransactions: pdRepState.settledTransactions
+    });
+    const pdFinding = pdDet.findings.find((f) => f.externalSource === 'PAYDEMO');
+    expect(pdFinding).toBeTruthy();
+
+    await act(async () => {
+      root.render(
+        React.createElement(ReportView, {
+          finding: pdFinding,
+          accounts: pdRepState.accounts,
+          transactions: pdRepState.settledTransactions,
+          notices: [],
+          simulatedTime: '2026-12-12T08:15:00Z'
+        })
+      );
+    });
+    expect(container.textContent).toContain('ravi@canara');
+    expect(container.textContent).toContain('anita@sbi');
+    expect(container.textContent).not.toContain('PD-*********ra');
+
+    const mdText = formatReportAsMarkdown(
+      generateInvestigationReport({
+        finding: pdFinding,
+        account: pdRepState.accounts.find((a) => a.accountId === pdFinding.accountId),
+        transactions: pdRepState.settledTransactions,
+        simulatedTime: '2026-12-12T08:15:00Z'
+      })
+    );
+    expect(mdText).toContain('ravi@canara');
+    expect(mdText).toContain('anita@sbi');
+    expect(mdText).not.toContain('PD-*********ra');
   });
 });

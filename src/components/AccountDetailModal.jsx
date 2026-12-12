@@ -125,7 +125,11 @@ export default function AccountDetailModal({
           <div className="rounded-xl bg-slate-950/80 p-3 border border-slate-800">
             <div className="text-[10px] uppercase text-slate-400">Balance</div>
             <div className="mt-0.5 font-mono text-base font-bold text-emerald-400">
-              {account ? formatCurrency(account.balance) : 'N/A'}
+              {account
+                ? account.balanceAvailable === false
+                  ? 'Unavailable'
+                  : formatCurrency(account.balance)
+                : 'N/A'}
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/80 p-3 border border-slate-800">

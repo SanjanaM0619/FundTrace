@@ -308,6 +308,9 @@ export default function App() {
             transactions={mergedDataset.transactions}
             findings={detectionOutput.findings}
             paydemoState={paydemoState}
+            reported1930Accounts={storeState.reported1930Accounts}
+            auditLog={storeState.auditLog}
+            onToggle1930Report={(payload) => bankStore.report1930Account(payload)}
             onSelectAccount={(nextId) => setWorkspaceAccountId(nextId)}
             onBackToEvidence={() => {
               setWorkspaceAccountId(null);
