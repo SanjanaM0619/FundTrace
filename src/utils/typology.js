@@ -114,11 +114,29 @@ export function maskAccountId(accountId) {
   return `${'*'.repeat(trimmed.length - 4)}${trimmed.slice(-4)}`;
 }
 
+export function isPayDemoAccountId(accountId) {
+  return typeof accountId === 'string' && accountId.trim().startsWith('PD-');
+}
+
+export function formatAccountDisplayLabel(accountId, account = null) {
+  if (account?.externalUpi) {
+    return String(account.externalUpi).trim();
+  }
+  if (!accountId || typeof accountId !== 'string') return '****';
+  const trimmed = accountId.trim();
+  if (trimmed.startsWith('PD-') && trimmed.length > 3) {
+    return trimmed.slice(3);
+  }
+  return maskAccountId(trimmed);
+}
+
 export function formatCurrency(amount) {
   const num = Number(amount || 0);
+  const hasFraction = Math.abs(num % 1) > 1e-6;
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: 'INR',
-    maximumFractionDigits: 0
+    minimumFractionDigits: hasFraction ? 2 : 0,
+    maximumFractionDigits: hasFraction ? 2 : 0
   }).format(num);
 }

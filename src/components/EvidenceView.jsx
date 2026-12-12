@@ -20,12 +20,20 @@ import {
   getMinimumFreezeSet,
   runFreezeSimulation
 } from '../integration/attributionAdapter.js';
-import { formatCurrency, maskAccountId } from '../utils/typology.js';
+import { formatAccountDisplayLabel, formatCurrency, maskAccountId } from '../utils/typology.js';
 import { buildTrailSteps, getNextReplayStep } from '../utils/trailReplay.js';
 import { MaskedAccountTag, TypologyBadge, useAccountInspect } from './TypologyBadge.jsx';
 import CounterfactualPanel from './CounterfactualPanel.jsx';
 
-export default function EvidenceView({ finding, accounts, transactions, onRecordAudit }) {
+export default function EvidenceView({
+  finding,
+  accounts,
+  transactions,
+  onRecordAudit,
+  availableFindings = [],
+  onSelectFinding = null,
+  sourceFilter = 'all'
+}) {
   const onInspectAccount = useAccountInspect();
   const cyContainerRef = useRef(null);
   const [selectedReasonIdx, setSelectedReasonIdx] = useState(null);
@@ -183,7 +191,7 @@ export default function EvidenceView({ finding, accounts, transactions, onRecord
         return {
           data: {
             id: accId,
-            label: `${maskAccountId(accId)}${accId === finding.accountId ? ' ★' : ''}`,
+            label: `${formatAccountDisplayLabel(accId)}${accId === finding.accountId ? ' ★' : ''}`,
             isFocus: accId === finding.accountId ? 'yes' : 'no',
             inFreezeSet: freezeAccountSet.has(accId) ? 'yes' : 'no',
             isCurrentNode: isCurrentNode ? 'yes' : 'no'
@@ -213,8 +221,10 @@ export default function EvidenceView({ finding, accounts, transactions, onRecord
       })
     ];
 
-    const cy = cytoscape({
-      container: cyContainerRef.current,
+    let cy = null;
+    try {
+      cy = cytoscape({
+        container: cyContainerRef.current,
       elements,
       style: [
         {
@@ -312,23 +322,28 @@ export default function EvidenceView({ finding, accounts, transactions, onRecord
           }
         }
       ],
-      layout: { name: 'circle', padding: 24 }
-    });
+        layout: { name: 'circle', padding: 24 }
+      });
 
-    cy.on('tap', 'node', (evt) => {
-      const nodeId = evt.target.id();
-      if (nodeId && onInspectAccount) {
-        onInspectAccount(nodeId);
-      }
-    });
+      cy.on('tap', 'node', (evt) => {
+        const nodeId = evt.target.id();
+        if (nodeId && onInspectAccount) {
+          onInspectAccount(nodeId);
+        }
+      });
+    } catch {
+      return undefined;
+    }
 
-    return () => cy.destroy();
+    return () => cy?.destroy();
   }, [finding, minFreezeSet, highlightedTxIds, trailSteps, replayStep, activeReplayHop, trailScope, onInspectAccount]);
 
   if (!finding) {
     return (
       <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center text-xs text-slate-400">
-        Select a case to inspect evidence.
+        {sourceFilter === 'paydemo'
+          ? 'No settled PayDemo transactions or cases imported yet for the Evidence graph.'
+          : 'Select a case to inspect evidence.'}
       </div>
     );
   }
@@ -404,16 +419,54 @@ export default function EvidenceView({ finding, accounts, transactions, onRecord
     setReplayStep(null);
   }
 
+  const graphNodeIds = useMemo(() => {
+    const ids = new Set(trailScope === 'case' ? finding.relatedAccountIds || [] : []);
+    if (finding.accountId) ids.add(finding.accountId);
+    trailSteps.forEach((step) => {
+      if (step.source) ids.add(step.source);
+      if (step.target) ids.add(step.target);
+    });
+    return Array.from(ids);
+  }, [finding, trailSteps, trailScope]);
+
   return (
     <div className="space-y-4">
       {/* Compact Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800/90 bg-slate-900/60 px-4 py-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-sm font-bold text-cyan-300">{finding.caseId}</span>
+          {finding.externalSource === 'PAYDEMO' ? (
+            <span className="rounded-full border border-violet-400/50 bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-200">
+              PAYDEMO SIMULATED
+            </span>
+          ) : (
+            <span className="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+              BASELINE
+            </span>
+          )}
           <MaskedAccountTag accountId={finding.accountId} />
+          {availableFindings.length > 1 && typeof onSelectFinding === 'function' && (
+            <select
+              aria-label="Evidence Case Selector"
+              value={finding.caseId}
+              onChange={(e) => onSelectFinding(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[11px] text-cyan-200"
+            >
+              {availableFindings.map((opt) => (
+                <option key={opt.caseId} value={opt.caseId}>
+                  {opt.caseId} ({opt.externalSource === 'PAYDEMO' ? 'PAYDEMO' : 'BASELINE'})
+                </option>
+              ))}
+            </select>
+          )}
         </div>
         <div className="flex flex-wrap gap-1.5">
-          {finding.reasons.map((r) => (
+          {finding.isLiveFeedPreview && (
+            <span className="rounded-full border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-0.5 text-[11px] text-cyan-200">
+              Live Settled PayDemo Trail (No pattern rule triggered yet)
+            </span>
+          )}
+          {(finding.reasons || []).map((r) => (
             <TypologyBadge key={r} ruleName={r} compact />
           ))}
         </div>
@@ -469,6 +522,40 @@ export default function EvidenceView({ finding, accounts, transactions, onRecord
           </div>
 
           <div ref={cyContainerRef} className="h-64 w-full rounded-xl border border-slate-800 bg-slate-950" />
+
+          {/* Interactive Graph Nodes & Directed Edges Summary */}
+          <div
+            data-testid="evidence-graph-details"
+            className="rounded-xl border border-slate-800/80 bg-slate-950/70 p-2.5 space-y-2 text-xs"
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-semibold uppercase text-slate-400 mr-1">
+                Graph Nodes ({graphNodeIds.length}):
+              </span>
+              {graphNodeIds.map((nodeId) => (
+                <MaskedAccountTag key={nodeId} accountId={nodeId} />
+              ))}
+            </div>
+            {trailSteps.length > 0 && (
+              <div className="max-h-28 overflow-y-auto space-y-1 border-t border-slate-800/70 pt-1.5">
+                {trailSteps.map((step) => (
+                  <div
+                    key={step.id}
+                    className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-300"
+                  >
+                    <span>
+                      <strong className="text-cyan-300">{step.txId}</strong>:{' '}
+                      {formatAccountDisplayLabel(step.source)} → {formatAccountDisplayLabel(step.target)}
+                    </span>
+                    <span className="text-slate-400">
+                      {formatCurrency(step.amount)} •{' '}
+                      {step.timestamp ? `${new Date(step.timestamp).toISOString().replace('T', ' ').slice(0, 19)}Z` : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
           {/* Pause & Replay Bar */}
           <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2.5">
@@ -552,8 +639,8 @@ export default function EvidenceView({ finding, accounts, transactions, onRecord
             {activeReplayHop && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs">
                 <span className="font-mono text-amber-200">
-                  <strong>{activeReplayHop.txId}</strong>: {maskAccountId(activeReplayHop.source)} →{' '}
-                  {maskAccountId(activeReplayHop.target)}
+                  <strong>{activeReplayHop.txId}</strong>: {formatAccountDisplayLabel(activeReplayHop.source)} →{' '}
+                  {formatAccountDisplayLabel(activeReplayHop.target)}
                 </span>
                 <span className="font-mono text-white">
                   {formatCurrency(activeReplayHop.amount)} • {activeReplayHop.channel} •{' '}
@@ -595,19 +682,21 @@ export default function EvidenceView({ finding, accounts, transactions, onRecord
               </div>
 
               <div className="h-16 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={attributionChartData} layout="vertical" margin={{ left: 0, right: 6 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                    <XAxis type="number" hide />
-                    <YAxis type="category" dataKey="name" hide />
-                    <Tooltip
-                      contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: '11px' }}
-                    />
-                    <Bar dataKey="Provable" stackId="a" fill="#10b981" />
-                    <Bar dataKey="Contested" stackId="a" fill="#f59e0b" />
-                    <Bar dataKey="Unlinked" stackId="a" fill="#475569" />
-                  </BarChart>
-                </ResponsiveContainer>
+                {typeof ResizeObserver === 'function' && (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={attributionChartData} layout="vertical" margin={{ left: 0, right: 6 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                      <XAxis type="number" hide />
+                      <YAxis type="category" dataKey="name" hide />
+                      <Tooltip
+                        contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: '11px' }}
+                      />
+                      <Bar dataKey="Provable" stackId="a" fill="#10b981" />
+                      <Bar dataKey="Contested" stackId="a" fill="#f59e0b" />
+                      <Bar dataKey="Unlinked" stackId="a" fill="#475569" />
+                    </BarChart>
+                  </ResponsiveContainer>
+                )}
               </div>
 
               <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs">
@@ -615,7 +704,7 @@ export default function EvidenceView({ finding, accounts, transactions, onRecord
                 <span className="font-mono text-amber-300">
                   {minFreezeSet?.unsupported
                     ? `Unsupported (${minFreezeSet.reason || 'Ambiguous SCC'})`
-                    : (minFreezeSet?.accounts || []).map(maskAccountId).join(', ') || 'N/A'}
+                    : (minFreezeSet?.accounts || []).map((id) => formatAccountDisplayLabel(id)).join(', ') || 'N/A'}
                 </span>
               </div>
 

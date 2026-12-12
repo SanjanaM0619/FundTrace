@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, FileWarning, Inbox, ShieldCheck, X } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, FileWarning, Inbox, Landmark, ShieldCheck, X } from 'lucide-react';
 import { getAccountOnlyData } from '../utils/accountFilter.js';
-import { formatCurrency, maskAccountId } from '../utils/typology.js';
+import { formatAccountDisplayLabel, formatCurrency, maskAccountId } from '../utils/typology.js';
 import { TypologyBadge } from './TypologyBadge.jsx';
 
 export default function AccountDetailModal({
@@ -12,7 +12,9 @@ export default function AccountDetailModal({
   notices,
   auditLog,
   onClose,
-  onSelectAccount
+  onSelectAccount,
+  onOpenInvestigationWorkspace = undefined,
+  onLaunchWorkspace = undefined
 }) {
   const [section, setSection] = useState('transactions'); // 'transactions' | 'cases' | 'notices' | 'audit'
   const [txDirection, setTxDirection] = useState('all'); // 'all' | 'sent' | 'received'
@@ -70,15 +72,41 @@ export default function AccountDetailModal({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-5 py-4 bg-slate-950/80">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="rounded-lg bg-cyan-500/15 border border-cyan-500/40 px-2.5 py-1 font-mono text-sm font-bold text-cyan-300">
-              {accountId}
+              {account?.externalSource === 'PAYDEMO' ? formatAccountDisplayLabel(accountId, account) : accountId}
             </span>
-            <span className="font-mono text-xs text-slate-400">({maskAccountId(accountId)})</span>
+            <span className="font-mono text-xs text-slate-400">
+              ({account?.externalSource === 'PAYDEMO' ? accountId : maskAccountId(accountId)})
+            </span>
+            {account?.externalSource === 'PAYDEMO' && (
+              <span className="rounded-full border border-violet-400/50 bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-200">
+                PAYDEMO SIMULATED
+              </span>
+            )}
             {account && (
               <>
                 <span className="text-sm font-semibold text-white">{account.holderName}</span>
                 <span className="rounded-full border border-slate-700 bg-slate-800 px-2.5 py-0.5 text-[11px] text-slate-200">
                   {account.status}
                 </span>
+                <button
+                  type="button"
+                  data-testid="account-open-workspace-btn"
+                  onClick={() => {
+                    const launcher =
+                      typeof onOpenInvestigationWorkspace === 'function'
+                        ? onOpenInvestigationWorkspace
+                        : typeof onLaunchWorkspace === 'function'
+                          ? onLaunchWorkspace
+                          : null;
+                    if (launcher) {
+                      launcher(accountId, data?.findings || []);
+                      onClose?.();
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/50 bg-cyan-500/20 px-3 py-1 text-[11px] font-bold tracking-wide text-cyan-100 hover:bg-cyan-500/30 transition"
+                >
+                  <Landmark className="h-3.5 w-3.5" /> Officer Console
+                </button>
               </>
             )}
           </div>
@@ -97,7 +125,11 @@ export default function AccountDetailModal({
           <div className="rounded-xl bg-slate-950/80 p-3 border border-slate-800">
             <div className="text-[10px] uppercase text-slate-400">Balance</div>
             <div className="mt-0.5 font-mono text-base font-bold text-emerald-400">
-              {account ? formatCurrency(account.balance) : 'N/A'}
+              {account
+                ? account.balanceAvailable === false
+                  ? 'Unavailable'
+                  : formatCurrency(account.balance)
+                : 'N/A'}
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/80 p-3 border border-slate-800">
@@ -228,7 +260,7 @@ export default function AccountDetailModal({
                               onClick={() => onSelectAccount?.(peerId)}
                               className="font-mono text-cyan-300 underline decoration-cyan-500/40 hover:text-cyan-200"
                             >
-                              {peerId}
+                              {formatAccountDisplayLabel(peerId)}
                             </button>
                           </td>
                           <td className="px-3 py-2">{tx.channel}</td>

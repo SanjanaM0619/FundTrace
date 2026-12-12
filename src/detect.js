@@ -57,7 +57,7 @@ export function detect({accounts,transactions}){
   // RULE 4: KYC mismatch. Inflow in the trailing 30 days > 3x declared monthly income.
   const end=ts(tx[tx.length-1]);
   accounts.forEach(a=>{const w=(inn[a.id]||[]).filter(x=>end-ts(x)<=30*D),f=sum(w);
-    if(f>3*a.declaredMonthlyIncome)add({rule:'KYC mismatch',accounts:[a.id],related:[],txIds:w.map(x=>x.id),w:30,
+    if(typeof a.declaredMonthlyIncome==='number'&&a.declaredMonthlyIncome>0&&f>3*a.declaredMonthlyIncome)add({rule:'KYC mismatch',accounts:[a.id],related:[],txIds:w.map(x=>x.id),w:30,
       nums:{inflow:f,declared:a.declaredMonthlyIncome,ratio:+(f/a.declaredMonthlyIncome).toFixed(1)},
       why:`30-day inflow ${inr(f)} is ${(f/a.declaredMonthlyIncome).toFixed(1)}x declared monthly income ${inr(a.declaredMonthlyIncome)} (limit 3x).`});});
 
