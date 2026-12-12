@@ -682,19 +682,21 @@ export default function EvidenceView({
               </div>
 
               <div className="h-16 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={attributionChartData} layout="vertical" margin={{ left: 0, right: 6 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                    <XAxis type="number" hide />
-                    <YAxis type="category" dataKey="name" hide />
-                    <Tooltip
-                      contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: '11px' }}
-                    />
-                    <Bar dataKey="Provable" stackId="a" fill="#10b981" />
-                    <Bar dataKey="Contested" stackId="a" fill="#f59e0b" />
-                    <Bar dataKey="Unlinked" stackId="a" fill="#475569" />
-                  </BarChart>
-                </ResponsiveContainer>
+                {typeof ResizeObserver === 'function' && (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={attributionChartData} layout="vertical" margin={{ left: 0, right: 6 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                      <XAxis type="number" hide />
+                      <YAxis type="category" dataKey="name" hide />
+                      <Tooltip
+                        contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: '11px' }}
+                      />
+                      <Bar dataKey="Provable" stackId="a" fill="#10b981" />
+                      <Bar dataKey="Contested" stackId="a" fill="#f59e0b" />
+                      <Bar dataKey="Unlinked" stackId="a" fill="#475569" />
+                    </BarChart>
+                  </ResponsiveContainer>
+                )}
               </div>
 
               <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs">

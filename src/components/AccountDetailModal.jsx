@@ -1,9 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, FileWarning, Inbox, Scale, ShieldCheck, X } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, FileWarning, Inbox, Landmark, ShieldCheck, X } from 'lucide-react';
 import { getAccountOnlyData } from '../utils/accountFilter.js';
 import { formatAccountDisplayLabel, formatCurrency, maskAccountId } from '../utils/typology.js';
 import { TypologyBadge } from './TypologyBadge.jsx';
-import AccountInvestigatePanel from './AccountInvestigatePanel.jsx';
 
 export default function AccountDetailModal({
   accountId,
@@ -14,12 +13,10 @@ export default function AccountDetailModal({
   auditLog,
   onClose,
   onSelectAccount,
-  decisionStore = undefined,
-  onRecordAudit = undefined,
   onOpenInvestigationWorkspace = undefined,
   onLaunchWorkspace = undefined
 }) {
-  const [section, setSection] = useState('transactions'); // 'transactions' | 'cases' | 'notices' | 'audit' | 'investigate'
+  const [section, setSection] = useState('transactions'); // 'transactions' | 'cases' | 'notices' | 'audit'
   const [txDirection, setTxDirection] = useState('all'); // 'all' | 'sent' | 'received'
 
   useEffect(() => {
@@ -93,36 +90,23 @@ export default function AccountDetailModal({
                 </span>
                 <button
                   type="button"
-                  data-testid="account-investigate-btn"
+                  data-testid="account-open-workspace-btn"
                   onClick={() => {
-                    if (typeof onOpenInvestigationWorkspace === 'function') {
-                      onOpenInvestigationWorkspace(accountId, data?.findings || []);
+                    const launcher =
+                      typeof onOpenInvestigationWorkspace === 'function'
+                        ? onOpenInvestigationWorkspace
+                        : typeof onLaunchWorkspace === 'function'
+                          ? onLaunchWorkspace
+                          : null;
+                    if (launcher) {
+                      launcher(accountId, data?.findings || []);
                       onClose?.();
-                    } else {
-                      setSection((prev) => (prev === 'investigate' ? 'transactions' : 'investigate'));
                     }
                   }}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-0.5 text-[11px] font-bold tracking-wide transition ${
-                    section === 'investigate'
-                      ? 'border-indigo-400 bg-indigo-500/25 text-indigo-100'
-                      : 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25'
-                  }`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/50 bg-cyan-500/20 px-3 py-1 text-[11px] font-bold tracking-wide text-cyan-100 hover:bg-cyan-500/30 transition"
                 >
-                  <Scale className="h-3 w-3" /> INVESTIGATE
+                  <Landmark className="h-3.5 w-3.5" /> Officer Console
                 </button>
-                {typeof onLaunchWorkspace === 'function' && typeof onOpenInvestigationWorkspace !== 'function' && (
-                  <button
-                    type="button"
-                    data-testid="account-open-workspace-btn"
-                    onClick={() => {
-                      onLaunchWorkspace(accountId, data?.findings || []);
-                      onClose?.();
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
-                  >
-                    Officer Console
-                  </button>
-                )}
               </>
             )}
           </div>
@@ -374,19 +358,6 @@ export default function AccountDetailModal({
                 ))
               )}
             </div>
-          )}
-
-          {section === 'investigate' && (
-            <AccountInvestigatePanel
-              accountId={accountId}
-              account={account}
-              accounts={accounts}
-              transactions={transactions}
-              accountFindings={data.findings}
-              findings={findings}
-              decisionStore={decisionStore}
-              onRecordAudit={onRecordAudit}
-            />
           )}
         </div>
       </div>

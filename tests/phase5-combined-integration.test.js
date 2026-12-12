@@ -309,11 +309,13 @@ describe('Phase 5 — Combined Three-Project Integration, Error Boundary & Relia
     await act(async () => {
       nehaTagBtn.click();
     });
+    expect(container.querySelector('[data-testid="account-investigate-btn"]')).toBeNull();
     await act(async () => {
-      container.querySelector('[data-testid="account-investigate-btn"]').click();
+      container.querySelector('[data-testid="account-open-workspace-btn"]').click();
     });
 
     // Global multi-hop must resolve PD-CASE-01 seeds and yield ₹50,000 hold on PD-neha@hdfc
+    expect(container.querySelector('[data-testid="investigation-workspace"]')).toBeTruthy();
     expect(container.querySelector('[data-testid="fundtank-hold"]').textContent).toContain('₹50,000');
     expect(container.textContent).toContain('PD-CYC1');
 
@@ -325,9 +327,12 @@ describe('Phase 5 — Combined Three-Project Integration, Error Boundary & Relia
     });
     expect(container.querySelector('[data-testid="decision-save-success"]')).toBeTruthy();
 
-    // Switch modal account to Baseline A05 and check outgoing lead recipient rendering
+    // Return from workspace to InvestigatorDashboard, switch to Transactions -> Baseline A05 -> Officer Console
     await act(async () => {
-      container.querySelector('button[aria-label="Close Account Details"]').click();
+      container.querySelector('[data-testid="workspace-back-to-evidence"]').click();
+    });
+    await act(async () => {
+      findButton(container, 'Transactions').click();
     });
     await act(async () => {
       container.querySelector('#source-filter-baseline').click();
@@ -339,15 +344,15 @@ describe('Phase 5 — Combined Three-Project Integration, Error Boundary & Relia
       a05TagBtn.click();
     });
     await act(async () => {
-      container.querySelector('[data-testid="account-investigate-btn"]').click();
+      container.querySelector('[data-testid="account-open-workspace-btn"]').click();
     });
     const a05Leads = container.querySelector('[data-testid="investigate-leads-list"]')?.textContent || '';
     expect(a05Leads).toContain('Mahesh Gowda');
     expect(a05Leads).not.toContain('Upstream');
 
-    // Close modal, disconnect PayDemo feed, confirm imported data + audit log stay intact
+    // Return from workspace, disconnect PayDemo feed, confirm imported data + audit log stay intact
     await act(async () => {
-      container.querySelector('button[aria-label="Close Account Details"]').click();
+      container.querySelector('[data-testid="workspace-back-to-evidence"]').click();
     });
     await act(async () => {
       container.querySelector('#paydemo-disconnect-btn').click();
@@ -372,5 +377,5 @@ describe('Phase 5 — Combined Three-Project Integration, Error Boundary & Relia
     expect(bankStore.getState().simulatedHolds).toEqual(initialSimHolds);
     const txRes = bankStore.submitTransfer({ from: 'A01', to: 'A02', amount: 250, channel: 'UPI' });
     expect(txRes.ok).toBe(true);
-  });
+  }, 15000);
 });

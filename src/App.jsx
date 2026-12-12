@@ -429,16 +429,7 @@ export default function App() {
           auditLog={storeState.auditLog}
           onClose={() => setInspectedAccountId(null)}
           onSelectAccount={(id) => setInspectedAccountId(id)}
-          onRecordAudit={(payload) => bankStore.recordAuditEvent(payload)}
-          onOpenInvestigationWorkspace={
-            investigatorTab === 'evidence'
-              ? (id) => {
-                  setInspectedAccountId(null);
-                  setWorkspaceAccountId(id);
-                }
-              : undefined
-          }
-          onLaunchWorkspace={(id) => {
+          onOpenInvestigationWorkspace={(id) => {
             setInspectedAccountId(null);
             setWorkspaceAccountId(id);
           }}

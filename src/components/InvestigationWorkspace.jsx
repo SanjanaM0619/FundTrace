@@ -5,6 +5,7 @@ import {
   ArrowRight,
   CheckCircle2,
   Clock,
+  Copy,
   FileText,
   History,
   Landmark,
@@ -15,7 +16,9 @@ import {
   Scale,
   Search,
   Shield,
-  SkipForward
+  SkipForward,
+  Volume2,
+  VolumeX
 } from 'lucide-react';
 import {
   buildProportionateLedgerState,
@@ -25,6 +28,12 @@ import {
 } from '../integration/proportionateAdapter.js';
 import { proportionateDecisionStore } from '../integration/proportionateDecisionStore.js';
 import { formatAccountDisplayLabel, isPayDemoAccountId } from '../utils/typology.js';
+import {
+  buildTankNarration,
+  formatTransferNarration,
+  speakText,
+  stopSpeaking
+} from '../utils/voiceNarration.js';
 
 function formatInr(amount) {
   const num = Number(amount || 0);
@@ -61,8 +70,8 @@ const DECISION_OPTIONS = [
   },
   {
     id: 'ADVISORY_FULL_HOLD_OVERRIDE',
-    label: 'Advisory Full Hold Override',
-    description: 'Recommend full positive-equity hold for manual review (written reason required).'
+    label: 'Full Freeze (Advisory Override)',
+    description: 'Recommend full positive-equity hold for manual review — advisory only, no automatic freeze (written reason required).'
   }
 ];
 
@@ -84,11 +93,14 @@ export default function InvestigationWorkspace({
   const [accountFilterMode, setAccountFilterMode] = useState('flagged'); // 'flagged' | 'all'
   const [accountSearch, setAccountSearch] = useState('');
   const [has1930Complaint, setHas1930Complaint] = useState(false);
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [copiedNotice, setCopiedNotice] = useState(false);
 
-  // Timeline stepping across real chronological transactions
+  // Timeline stepping & historical snapshot inspection
   const [playbackCount, setPlaybackCount] = useState(null); // null = full latest snapshot
   const [isPlaying, setIsPlaying] = useState(false);
   const [inspectedStepTxId, setInspectedStepTxId] = useState(null);
+  const [snapshotAtMsOverride, setSnapshotAtMsOverride] = useState(null);
 
   // Officer Decision Form State
   const [selectedAction, setSelectedAction] = useState('PROPORTIONATE_HOLD_CONFIRMED');
@@ -112,7 +124,11 @@ export default function InvestigationWorkspace({
     setSaveSuccess('');
     setAuditWarning('');
     setInspectedStepTxId(null);
+    setSnapshotAtMsOverride(null);
+    stopSpeaking();
   }, [selectedAccountId]);
+
+  useEffect(() => () => stopSpeaking(), []);
 
   const activeAccountId = selectedAccountId || initialAccountId || '';
   const accountObj = useMemo(
@@ -205,6 +221,9 @@ export default function InvestigationWorkspace({
   }, [isPlaying, totalTimelineSteps]);
 
   const activeAtMs = useMemo(() => {
+    if (typeof snapshotAtMsOverride === 'number' && Number.isFinite(snapshotAtMsOverride)) {
+      return snapshotAtMsOverride;
+    }
     if (playbackCount === null || totalTimelineSteps === 0) return null;
     if (playbackCount <= 0) {
       const firstTs = timelineEvents[0]?.ts;
@@ -212,13 +231,19 @@ export default function InvestigationWorkspace({
     }
     const idx = Math.min(playbackCount, totalTimelineSteps) - 1;
     return timelineEvents[idx]?.ts ?? null;
-  }, [playbackCount, timelineEvents, totalTimelineSteps]);
+  }, [snapshotAtMsOverride, playbackCount, timelineEvents, totalTimelineSteps]);
 
   const activeTimelineTx = useMemo(() => {
     if (playbackCount === null || playbackCount <= 0 || totalTimelineSteps === 0) return null;
     const idx = Math.min(playbackCount, totalTimelineSteps) - 1;
     return timelineEvents[idx] || null;
   }, [playbackCount, timelineEvents, totalTimelineSteps]);
+
+  useEffect(() => {
+    if (!voiceEnabled || !activeTimelineTx) return;
+    const stepNo = Math.min(playbackCount ?? totalTimelineSteps, totalTimelineSteps);
+    speakText(formatTransferNarration(activeTimelineTx, scopedAccounts, stepNo), { enabled: true });
+  }, [voiceEnabled, activeTimelineTx, playbackCount, totalTimelineSteps, scopedAccounts]);
 
   const investigation = useMemo(
     () =>
@@ -555,8 +580,10 @@ export default function InvestigationWorkspace({
                 data-testid="workspace-progress-play-btn"
                 disabled={totalTimelineSteps === 0}
                 onClick={() => {
+                  setSnapshotAtMsOverride(null);
                   if (isPlaying) {
                     setIsPlaying(false);
+                    stopSpeaking();
                   } else {
                     if (playbackCount === null || playbackCount >= totalTimelineSteps) {
                       setPlaybackCount(1);
@@ -573,6 +600,7 @@ export default function InvestigationWorkspace({
                 type="button"
                 disabled={totalTimelineSteps === 0}
                 onClick={() => {
+                  setSnapshotAtMsOverride(null);
                   setIsPlaying(false);
                   setPlaybackCount((prev) => {
                     if (prev === null) return 1;
@@ -587,14 +615,59 @@ export default function InvestigationWorkspace({
                 type="button"
                 onClick={() => {
                   setIsPlaying(false);
+                  setSnapshotAtMsOverride(null);
                   setPlaybackCount(null);
+                  stopSpeaking();
                 }}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-300 hover:text-white"
               >
                 <RotateCcw className="h-3.5 w-3.5" /> Full State
               </button>
+              <button
+                type="button"
+                data-testid="workspace-voice-toggle"
+                onClick={() => {
+                  const next = !voiceEnabled;
+                  setVoiceEnabled(next);
+                  if (!next) {
+                    stopSpeaking();
+                  } else {
+                    speakText(
+                      buildTankNarration({
+                        accountLabel: accountMeta?.holderName || formatAccountDisplayLabel(activeAccountId, accountObj),
+                        holdSummary,
+                        balanceUnavailable: balanceHistoryUnavailable
+                      }),
+                      { enabled: true }
+                    );
+                  }
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-medium ${
+                  voiceEnabled
+                    ? 'border-indigo-400/60 bg-indigo-500/20 text-indigo-100'
+                    : 'border-slate-700 bg-slate-950 text-slate-300 hover:text-white'
+                }`}
+              >
+                {voiceEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+                {voiceEnabled ? 'Voice: ON' : 'Voice: OFF'}
+              </button>
             </div>
           </div>
+
+          {snapshotAtMsOverride !== null && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
+              <span>
+                Historical Snapshot Active @ {formatUtcTimestamp(snapshotAtMsOverride)} (Fund Tank, Balance, Leads &amp; Hold recalculated up to this transaction)
+              </span>
+              <button
+                type="button"
+                onClick={() => setSnapshotAtMsOverride(null)}
+                className="font-semibold text-cyan-200 underline hover:text-white"
+              >
+                Return to Latest
+              </button>
+            </div>
+          )}
 
           {totalTimelineSteps > 0 && (
             <div className="space-y-1.5">
@@ -725,32 +798,33 @@ export default function InvestigationWorkspace({
                     </div>
                   </div>
 
-                  {hasDirectFinding && (
-                    <div className="flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-950 p-1 text-[10px]">
-                      <button
-                        type="button"
-                        onClick={() => setScope('global')}
-                        className={`rounded-lg px-2 py-1 font-semibold ${
-                          effectiveScope === 'global'
-                            ? 'bg-cyan-500/20 text-cyan-200'
-                            : 'text-slate-400'
-                        }`}
-                      >
-                        Global Evidence
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setScope('case')}
-                        className={`rounded-lg px-2 py-1 font-semibold ${
-                          effectiveScope === 'case'
-                            ? 'bg-cyan-500/20 text-cyan-200'
-                            : 'text-slate-400'
-                        }`}
-                      >
-                        Active Case
-                      </button>
-                    </div>
-                  )}
+                  <div className="flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-950 p-1 text-[10px]">
+                    <button
+                      type="button"
+                      data-testid="scope-global-btn"
+                      onClick={() => setScope('global')}
+                      className={`rounded-lg px-2 py-1 font-semibold ${
+                        effectiveScope === 'global'
+                          ? 'bg-cyan-500/20 text-cyan-200'
+                          : 'text-slate-400'
+                      }`}
+                    >
+                      Global Evidence
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="scope-case-btn"
+                      disabled={!hasDirectFinding}
+                      onClick={() => hasDirectFinding && setScope('case')}
+                      className={`rounded-lg px-2 py-1 font-semibold ${
+                        effectiveScope === 'case'
+                          ? 'bg-cyan-500/20 text-cyan-200'
+                          : 'text-slate-400'
+                      } disabled:opacity-40 disabled:cursor-not-allowed`}
+                    >
+                      Active Case
+                    </button>
+                  </div>
                 </div>
 
                 {balanceHistoryUnavailable && (
@@ -766,10 +840,16 @@ export default function InvestigationWorkspace({
                 )}
 
                 {!balanceHistoryUnavailable && isNegativeOpening && (
-                  <div className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                  <div
+                    data-testid="negative-opening-warning"
+                    className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200"
+                  >
                     <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-300" />
                     <div>
-                      <strong>Overdraft / Negative Opening Balance ({formatInr(accountMeta.derivedOpeningBalance)}):</strong>{' '}
+                      <strong>
+                        Overdraft / Negative Opening Balance (
+                        <span data-testid="fundtank-opening">{formatInr(accountMeta.derivedOpeningBalance)}</span>):
+                      </strong>{' '}
                       Step-level deficit absorption preserves non-negative positive-equity bounds across every transaction.
                     </div>
                   </div>
@@ -801,11 +881,18 @@ export default function InvestigationWorkspace({
                   </div>
                   <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-2.5">
                     <div className="text-[10px] text-slate-400">Direct Envelope</div>
-                    <div className="mt-0.5 font-mono text-xs font-bold text-cyan-300">
+                    <div data-testid="fundtank-envelope" className="mt-0.5 font-mono text-xs font-bold text-cyan-300">
                       {formatInr(policies?.envelopeDirectTrail?.min)}..{formatInr(policies?.envelopeDirectTrail?.max)}
                     </div>
                   </div>
                 </div>
+
+                {Array.isArray(seedTxIds) && seedTxIds.length > 0 && (
+                  <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-[11px]">
+                    <span className="text-slate-400 mr-1.5">Active Multi-Hop Evidence Seeds ({seedTxIds.length}):</span>
+                    <span className="font-mono text-cyan-200">{seedTxIds.join(', ')}</span>
+                  </div>
+                )}
               </div>
 
               {/* Outgoing Leads Panel */}
@@ -862,15 +949,33 @@ export default function InvestigationWorkspace({
                     Visualizes worst-case provable disputed equity, contested multi-hop attribution, and clean usable customer balance.
                   </p>
                 </div>
-                <label className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-[11px] text-slate-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={has1930Complaint}
-                    onChange={(e) => setHas1930Complaint(e.target.checked)}
-                    className="accent-indigo-500"
-                  />
-                  <span>1930 NCRP Escalation Note (Advisory Mode)</span>
-                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="workspace-1930-report-btn"
+                    onClick={() => {
+                      const next = !has1930Complaint;
+                      setHas1930Complaint(next);
+                      onRecordAudit?.({
+                        actor: 'INVESTIGATOR',
+                        action: next ? 'NCRP_1930_REPORTED' : 'NCRP_1930_CLEARED',
+                        targetId: activeAccountId,
+                        details: {
+                          advisoryOnly: true,
+                          recommendedHold: holdSummary.hold,
+                          provable: holdSummary.provable
+                        }
+                      });
+                    }}
+                    className={`rounded-xl border px-3 py-1.5 text-[11px] font-semibold transition ${
+                      has1930Complaint
+                        ? 'border-indigo-400 bg-indigo-500/25 text-indigo-100'
+                        : 'border-slate-700 bg-slate-950 text-slate-200 hover:border-indigo-500/50'
+                    }`}
+                  >
+                    {has1930Complaint ? '1930 NCRP Reported ✓' : 'Report 1930 NCRP (Advisory)'}
+                  </button>
+                </div>
               </div>
 
               {/* Layered Fund Tank */}
@@ -992,6 +1097,7 @@ export default function InvestigationWorkspace({
                       >
                         <input
                           type="radio"
+                          data-testid={`action-option-${opt.id}`}
                           name="workspace-decision-action"
                           checked={selectedAction === opt.id}
                           disabled={disabled}
@@ -1028,6 +1134,7 @@ export default function InvestigationWorkspace({
                     {selectedAction !== 'PROPORTIONATE_HOLD_CONFIRMED' ? '(Required)' : '(Optional)'}
                   </label>
                   <textarea
+                    id="investigate-decision-reason"
                     rows={2}
                     value={reasonInput}
                     onChange={(e) => setReasonInput(e.target.value)}
@@ -1058,7 +1165,7 @@ export default function InvestigationWorkspace({
 
                 <button
                   type="submit"
-                  data-testid="workspace-save-decision"
+                  data-testid="save-proportionate-decision-btn"
                   disabled={saving}
                   className="w-full rounded-xl border border-indigo-400/50 bg-indigo-500/20 px-4 py-2 text-xs font-bold text-indigo-100 hover:bg-indigo-500/30 disabled:opacity-50"
                 >
@@ -1069,12 +1176,34 @@ export default function InvestigationWorkspace({
               {/* Formal Bank Notice Preview + Decision History */}
               <div className="xl:col-span-6 space-y-4">
                 <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-2">
-                  <div className="flex items-center gap-2">
-                    <FileText className="h-4 w-4 text-cyan-400" />
-                    <h3 className="text-xs font-semibold text-white">Formal Bank Hold Notice Preview</h3>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <FileText className="h-4 w-4 text-cyan-400" />
+                      <h3 className="text-xs font-semibold text-white">Formal Bank Hold Notice Preview</h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText?.(
+                          has1930Complaint
+                            ? `${generatedNotice}\n\n[1930 NCRP Advisory Escalation Reference Logged]`
+                            : generatedNotice
+                        );
+                        setCopiedNotice(true);
+                        setTimeout(() => setCopiedNotice(false), 1800);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[10px] text-slate-300 hover:text-white"
+                    >
+                      <Copy className="h-3 w-3" /> {copiedNotice ? 'Copied' : 'Copy Notice'}
+                    </button>
                   </div>
-                  <pre className="whitespace-pre-wrap rounded-xl border border-slate-800 bg-slate-950/90 p-3 font-mono text-[11px] text-slate-200 max-h-56 overflow-y-auto">
-                    {generatedNotice}
+                  <pre
+                    data-testid="advisory-customer-notice"
+                    className="whitespace-pre-wrap rounded-xl border border-slate-800 bg-slate-950/90 p-3 font-mono text-[11px] text-slate-200 max-h-56 overflow-y-auto"
+                  >
+                    {has1930Complaint
+                      ? `${generatedNotice}\n\n[1930 NCRP Advisory Escalation Reference Logged]`
+                      : generatedNotice}
                   </pre>
                 </div>
 
@@ -1137,13 +1266,28 @@ export default function InvestigationWorkspace({
                       {formatUtcTimestamp(inspectedStep.timestamp)}
                     </span>
                   </div>
-                  <div className="flex flex-wrap gap-3 font-mono text-[11px]">
+                  <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
                     <span>
                       Min..Max: <strong>{formatInr(inspectedStep.minBefore)}..{formatInr(inspectedStep.maxBefore)}</strong> →{' '}
                       <strong className="text-cyan-200">{formatInr(inspectedStep.minAfter)}..{formatInr(inspectedStep.maxAfter)}</strong>
                     </span>
                     <span>Balance: <strong>{formatInr(inspectedStep.balanceAfter)}</strong></span>
                     <span>LIBR: <strong>{formatInr(inspectedStep.librAfter)}</strong></span>
+                    <button
+                      type="button"
+                      data-testid="workspace-load-snapshot-btn"
+                      onClick={() => {
+                        setIsPlaying(false);
+                        setSnapshotAtMsOverride(
+                          snapshotAtMsOverride === inspectedStep.ts ? null : inspectedStep.ts
+                        );
+                      }}
+                      className="rounded-lg border border-cyan-400/50 bg-cyan-500/20 px-2 py-0.5 text-[10px] font-semibold text-cyan-100 hover:bg-cyan-500/30"
+                    >
+                      {snapshotAtMsOverride === inspectedStep.ts
+                        ? 'Restore Latest'
+                        : 'Load Historical Snapshot'}
+                    </button>
                   </div>
                 </div>
               )}

@@ -308,9 +308,15 @@ describe('Demo Features 1, 2, 3 Verification Suite', () => {
       root.render(React.createElement(WorkspaceHarness));
     });
 
-    // Click INVESTIGATE button inside AccountDetailModal -> opens InvestigationWorkspace for A05
+    // Strictly ONE primary action button: Officer Console (no separate INVESTIGATE button)
+    expect(container.querySelector('[data-testid="account-investigate-btn"]')).toBeNull();
+    const openConsoleBtn = container.querySelector('[data-testid="account-open-workspace-btn"]');
+    expect(openConsoleBtn).toBeTruthy();
+    expect(openConsoleBtn.textContent).toContain('Officer Console');
+
+    // Click Officer Console button inside AccountDetailModal -> opens InvestigationWorkspace for A05
     await act(async () => {
-      container.querySelector('[data-testid="account-investigate-btn"]').click();
+      openConsoleBtn.click();
     });
 
     expect(container.querySelector('[data-testid="investigation-workspace"]')).toBeTruthy();
@@ -321,12 +327,30 @@ describe('Demo Features 1, 2, 3 Verification Suite', () => {
     expect(container.textContent).toContain('Freeze Everything');
     expect(container.textContent).toContain('Hold Full Credited Amount');
     expect(container.textContent).toContain('FundTrace (LIBR Range)');
+    expect(container.textContent).toContain('Full Freeze (Advisory Override)');
     expect(container.textContent).toContain('Mahesh Gowda'); // outgoing lead from A05
     expect(container.querySelector('[data-testid="fundtank-hold"]').textContent).toContain('₹');
+    expect(container.querySelector('[data-testid="workspace-voice-toggle"]')).toBeTruthy();
 
-    // Save advisory decision
+    // Verify 1930 NCRP reporting logs audit event and updates notice preview
     await act(async () => {
-      container.querySelector('[data-testid="workspace-save-decision"]').click();
+      container.querySelector('[data-testid="workspace-1930-report-btn"]').click();
+    });
+    expect(auditEvents.some((e) => e.action === 'NCRP_1930_REPORTED' && e.targetId === 'A05')).toBe(true);
+    expect(container.querySelector('[data-testid="advisory-customer-notice"]').textContent).toContain('1930 NCRP');
+
+    // Verify historical snapshot loading
+    await act(async () => {
+      container.querySelector('[data-testid="workspace-load-snapshot-btn"]').click();
+    });
+    expect(container.textContent).toContain('Historical Snapshot Active');
+    await act(async () => {
+      container.querySelector('[data-testid="workspace-load-snapshot-btn"]').click();
+    });
+
+    // Save advisory decision with written reason
+    await act(async () => {
+      container.querySelector('[data-testid="save-proportionate-decision-btn"]').click();
     });
     expect(container.querySelector('[data-testid="decision-save-success"]')).toBeTruthy();
     expect(auditEvents.some((e) => e.action === 'PROPORTIONATE_DECISION_SAVED' && e.targetId === 'A05')).toBe(true);

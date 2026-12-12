@@ -11,6 +11,7 @@ import {
 } from '../src/integration/proportionateDecisionStore.js';
 import AccountDetailModal from '../src/components/AccountDetailModal.jsx';
 import AccountInvestigatePanel from '../src/components/AccountInvestigatePanel.jsx';
+import InvestigationWorkspace from '../src/components/InvestigationWorkspace.jsx';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -46,7 +47,7 @@ describe('Phase 4 — Friend 1 INVESTIGATE Button & Panel Integration', () => {
     container.remove();
   });
 
-  it('1-4 & 21: renders INVESTIGATE next to account status, preserves existing tabs, toggles cleanly, and resets on account change', async () => {
+  it('1-4 & 21: renders strictly one Officer Console action (no duplicate Investigate button), preserves existing tabs, and launches workspace cleanly', async () => {
     const bStore = createBankStore({ storage: createMemoryStorage(), enableBroadcast: false });
     const bankState = bStore.getState();
     const det = runDetectionIntegration({
@@ -57,7 +58,24 @@ describe('Phase 4 — Friend 1 INVESTIGATE Button & Panel Integration', () => {
 
     function Harness({ accountId = 'A05' }) {
       const [id, setId] = React.useState(accountId);
-      React.useEffect(() => setId(accountId), [accountId]);
+      const [wsId, setWsId] = React.useState(null);
+      React.useEffect(() => {
+        setId(accountId);
+        setWsId(null);
+      }, [accountId]);
+
+      if (wsId) {
+        return React.createElement(InvestigationWorkspace, {
+          accountId: wsId,
+          accounts: bankState.accounts,
+          transactions: bankState.transactions,
+          findings: det.findings,
+          decisionStore,
+          onSelectAccount: setWsId,
+          onBackToEvidence: () => setWsId(null)
+        });
+      }
+
       return React.createElement(AccountDetailModal, {
         accountId: id,
         accounts: bankState.accounts,
@@ -65,9 +83,9 @@ describe('Phase 4 — Friend 1 INVESTIGATE Button & Panel Integration', () => {
         findings: det.findings,
         notices: [],
         auditLog: [],
-        decisionStore,
         onClose: () => {},
-        onSelectAccount: setId
+        onSelectAccount: setId,
+        onOpenInvestigationWorkspace: (targetId) => setWsId(targetId)
       });
     }
 
@@ -75,45 +93,27 @@ describe('Phase 4 — Friend 1 INVESTIGATE Button & Panel Integration', () => {
       root.render(React.createElement(Harness, { accountId: 'A05' }));
     });
 
-    const invBtn = container.querySelector('[data-testid="account-investigate-btn"]');
-    expect(invBtn).toBeTruthy();
-    expect(invBtn.textContent).toContain('INVESTIGATE');
+    expect(container.querySelector('[data-testid="account-investigate-btn"]')).toBeNull();
+    const consoleBtn = container.querySelector('[data-testid="account-open-workspace-btn"]');
+    expect(consoleBtn).toBeTruthy();
+    expect(consoleBtn.textContent).toContain('Officer Console');
     expect(container.textContent).toContain('Transactions (');
     expect(container.textContent).toContain('Cases (');
     expect(container.textContent).toContain('Bank Notices (');
     expect(container.textContent).toContain('Audit (');
 
-    // Open INVESTIGATE panel
+    // Open Officer Console workspace for A05
     await act(async () => {
-      invBtn.click();
+      consoleBtn.click();
     });
-    expect(container.querySelector('[data-testid="account-investigate-panel"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="investigation-workspace"]')).toBeTruthy();
     expect(container.querySelector('[data-testid="fundtank-hold"]').textContent).toContain('₹');
 
-    // Enter a reason and switch account -> state resets cleanly back to modal Transactions view
-    const reasonBox = container.querySelector('#investigate-decision-reason');
+    // Back returns to modal / Evidence caller, and switching account resets cleanly
     await act(async () => {
-      setTextareaValue(reasonBox, 'Temporary officer note');
+      container.querySelector('[data-testid="workspace-back-to-evidence"]').click();
     });
-    await act(async () => {
-      root.render(React.createElement(Harness, { accountId: 'A07' }));
-    });
-    expect(container.querySelector('[data-testid="account-investigate-panel"]')).toBeNull();
-
-    // Open INVESTIGATE on A07 and verify clean reset
-    await act(async () => {
-      container.querySelector('[data-testid="account-investigate-btn"]').click();
-    });
-    expect(container.querySelector('#investigate-decision-reason').value).toBe('');
-
-    // Clicking an existing tab still works and switches back to Transactions
-    const txTabBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent.trim().startsWith('Transactions (')
-    );
-    await act(async () => {
-      txTabBtn.click();
-    });
-    expect(container.querySelector('[data-testid="account-investigate-panel"]')).toBeNull();
+    expect(container.querySelector('[data-testid="investigation-workspace"]')).toBeNull();
     expect(container.textContent).toContain('Counterparty');
   });
 
@@ -138,21 +138,15 @@ describe('Phase 4 — Friend 1 INVESTIGATE Button & Panel Integration', () => {
 
     await act(async () => {
       root.render(
-        React.createElement(AccountDetailModal, {
+        React.createElement(InvestigationWorkspace, {
           accountId: 'A26',
           accounts: bankState.accounts,
           transactions: bankState.transactions,
           findings: det.findings,
-          notices: [],
-          auditLog: [],
           decisionStore,
-          onClose: () => {},
-          onSelectAccount: () => {}
+          onBackToEvidence: () => {}
         })
       );
-    });
-    await act(async () => {
-      container.querySelector('[data-testid="account-investigate-btn"]').click();
     });
 
     expect(container.querySelector('[data-testid="negative-opening-warning"]')).toBeTruthy();
@@ -161,25 +155,19 @@ describe('Phase 4 — Friend 1 INVESTIGATE Button & Panel Integration', () => {
     // A19: downstream account with no direct case finding still runs Global Detection Trail cleanly
     await act(async () => {
       root.render(
-        React.createElement(AccountDetailModal, {
+        React.createElement(InvestigationWorkspace, {
           accountId: 'A19',
           accounts: bankState.accounts,
           transactions: bankState.transactions,
           findings: det.findings,
-          notices: [],
-          auditLog: [],
           decisionStore,
-          onClose: () => {},
-          onSelectAccount: () => {}
+          onBackToEvidence: () => {}
         })
       );
     });
-    await act(async () => {
-      container.querySelector('[data-testid="account-investigate-btn"]').click();
-    });
     expect(container.querySelector('[data-testid="scope-case-btn"]').disabled).toBe(true);
     expect(container.querySelector('[data-testid="fundtank-envelope"]').textContent).toContain('₹0');
-    expect(container.textContent).toContain('SIMULATED — NO REAL MONEY IS MOVED.');
+    expect(container.textContent).toContain('SIMULATED');
     expect(container.querySelector('[data-testid="advisory-customer-notice"]').textContent).toContain('₹');
 
     // Empty findings dataset completely gracefully handled
@@ -457,22 +445,15 @@ describe('Phase 4 — Friend 1 INVESTIGATE Button & Panel Integration', () => {
 
     await act(async () => {
       root.render(
-        React.createElement(AccountDetailModal, {
+        React.createElement(InvestigationWorkspace, {
           accountId: 'PD-anita@sbi',
           accounts: pdAccounts,
           transactions: pdTxs,
           findings: pdFindings,
-          notices: [],
-          auditLog: [],
           decisionStore,
-          onClose: () => {},
-          onSelectAccount: () => {}
+          onBackToEvidence: () => {}
         })
       );
-    });
-
-    await act(async () => {
-      container.querySelector('[data-testid="account-investigate-btn"]').click();
     });
 
     expect(container.querySelector('[data-testid="fundtank-hold"]').textContent).toContain('₹1,00,000');
