@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowRight, Eye, Search, Sparkles } from 'lucide-react';
 import { formatCurrency } from '../utils/typology.js';
+import { filterTransactionsBySource } from '../integration/paydemoAdapter.js';
 import { MaskedAccountTag } from './TypologyBadge.jsx';
 
 export function sortTransactionsNewestFirst(transactions = []) {
@@ -16,9 +17,15 @@ export default function TransactionLedgerView({
   transactions = [],
   findings = [],
   baselineTxIds = new Set(),
-  onOpenCaseEvidence
+  sourceFilter: controlledSourceFilter,
+  onChangeSourceFilter,
+  onOpenCaseEvidence,
+  telemetryEvents = []
 }) {
   const [filterMode, setFilterMode] = useState('all'); // 'all' | 'live' | 'flagged' | 'unflagged'
+  const [internalSourceFilter, setInternalSourceFilter] = useState('all');
+  const sourceFilter = controlledSourceFilter ?? internalSourceFilter;
+  const setSourceFilter = onChangeSourceFilter ?? setInternalSourceFilter;
   const [searchQuery, setSearchQuery] = useState('');
 
   const txCaseMap = useMemo(() => {
@@ -33,7 +40,10 @@ export default function TransactionLedgerView({
     return map;
   }, [findings]);
 
-  const sortedTxs = useMemo(() => sortTransactionsNewestFirst(transactions), [transactions]);
+  const sortedTxs = useMemo(
+    () => sortTransactionsNewestFirst(filterTransactionsBySource(transactions, sourceFilter, baselineTxIds)),
+    [transactions, sourceFilter, baselineTxIds]
+  );
 
   const counts = useMemo(() => {
     let live = 0;
@@ -63,7 +73,7 @@ export default function TransactionLedgerView({
       if (filterMode === 'unflagged' && isFlagged) return false;
 
       if (!q) return true;
-      const hay = `${id} ${tx.from} ${tx.to} ${tx.channel} ${tx.status} ${tx.note || ''}`.toLowerCase();
+      const hay = `${id} ${tx.from} ${tx.to} ${tx.fromUpi || ''} ${tx.toUpi || ''} ${tx.channel} ${tx.status} ${tx.originalStatus || ''} ${tx.note || ''}`.toLowerCase();
       return hay.includes(q);
     });
   }, [sortedTxs, filterMode, searchQuery, baselineTxIds, txCaseMap]);
@@ -73,7 +83,7 @@ export default function TransactionLedgerView({
       <div className="rounded-2xl border border-slate-800/90 bg-slate-900/60 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold text-white">Shared Ledger Transactions ({transactions.length})</h2>
+            <h2 className="text-sm font-semibold text-white">Shared Ledger Transactions ({sortedTxs.length})</h2>
             <p className="text-[11px] text-slate-400">
               Live feed from bankStore. Customer transfers and imported CSV rows appear here immediately alongside flagged fraud-trail transactions.
             </p>
@@ -111,6 +121,28 @@ export default function TransactionLedgerView({
               {tab.label}
             </button>
           ))}
+
+          <div className="ml-auto flex items-center gap-1.5">
+            <span className="text-slate-400">Source:</span>
+            {[
+              { id: 'all', label: 'All' },
+              { id: 'baseline', label: 'Baseline' },
+              { id: 'paydemo', label: 'PayDemo' }
+            ].map((src) => (
+              <button
+                key={src.id}
+                type="button"
+                onClick={() => setSourceFilter(src.id)}
+                className={`rounded-lg px-2.5 py-1.5 font-medium transition ${
+                  sourceFilter === src.id
+                    ? 'bg-violet-500/20 text-violet-200 border border-violet-500/40'
+                    : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200'
+                }`}
+              >
+                {src.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -139,6 +171,7 @@ export default function TransactionLedgerView({
               ) : (
                 filteredTxs.map((tx) => {
                   const txId = tx.txId ?? tx.id;
+                  const isPayDemo = tx.externalSource === 'PAYDEMO' || tx.source === 'paydemo';
                   const isLive = !baselineTxIds.has(txId);
                   const linkedCases = txCaseMap.get(txId) || [];
                   return (
@@ -149,10 +182,16 @@ export default function TransactionLedgerView({
                       <td className="px-3 py-2.5 font-mono font-semibold text-cyan-300 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           {txId}
-                          {isLive && (
-                            <span className="inline-flex items-center gap-0.5 rounded-full border border-emerald-400/50 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
-                              <Sparkles className="h-2.5 w-2.5" /> LIVE
+                          {isPayDemo ? (
+                            <span className="inline-flex items-center gap-0.5 rounded-full border border-violet-400/50 bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-bold text-violet-200">
+                              PAYDEMO SIMULATED
                             </span>
+                          ) : (
+                            isLive && (
+                              <span className="inline-flex items-center gap-0.5 rounded-full border border-emerald-400/50 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                                <Sparkles className="h-2.5 w-2.5" /> LIVE
+                              </span>
+                            )
                           )}
                         </div>
                       </td>
@@ -161,9 +200,9 @@ export default function TransactionLedgerView({
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
-                          <MaskedAccountTag accountId={tx.from} />
+                          <MaskedAccountTag accountId={tx.from} displayLabel={tx.fromUpi || null} />
                           <ArrowRight className="h-3 w-3 text-slate-500" />
-                          <MaskedAccountTag accountId={tx.to} />
+                          <MaskedAccountTag accountId={tx.to} displayLabel={tx.toUpi || null} />
                         </div>
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono font-semibold tabular-nums text-white whitespace-nowrap">
@@ -173,9 +212,16 @@ export default function TransactionLedgerView({
                         {tx.channel}
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">
-                        <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-emerald-300">
-                          {tx.status ?? 'settled'}
-                        </span>
+                        <div className="inline-flex items-center gap-1">
+                          <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-emerald-300">
+                            {tx.status ?? 'settled'}
+                          </span>
+                          {isPayDemo && tx.originalStatus && (
+                            <span className="rounded border border-violet-500/40 bg-violet-500/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-violet-200">
+                              {tx.originalStatus}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">
                         {linkedCases.length > 0 ? (
@@ -208,6 +254,75 @@ export default function TransactionLedgerView({
           </table>
         </div>
       </div>
+
+      {sourceFilter !== 'baseline' && telemetryEvents.length > 0 && (
+        <div
+          data-testid="paydemo-telemetry-list"
+          className="rounded-2xl border border-amber-500/30 bg-slate-900/60 p-4 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-semibold text-amber-200">
+                PayDemo Non-Settled Telemetry ({telemetryEvents.length})
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Pending and failed external PayDemo attempts (visible for investigator review, excluded from settled ledger balances and holds).
+              </p>
+            </div>
+            <span className="rounded-full border border-violet-400/50 bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-200">
+              PAYDEMO SIMULATED
+            </span>
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/60">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-800 text-slate-400 uppercase text-[10px]">
+                <tr>
+                  <th className="px-3 py-2">Tx ID</th>
+                  <th className="px-3 py-2">Timestamp</th>
+                  <th className="px-3 py-2">Sender → Receiver (UPI)</th>
+                  <th className="px-3 py-2 text-right">Amount</th>
+                  <th className="px-3 py-2">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {[...telemetryEvents].reverse().slice(0, 25).map((tel) => {
+                  const telId = tel.txId ?? tel.id;
+                  const origStatus = tel.originalStatus || String(tel.status || '').toUpperCase();
+                  return (
+                    <tr key={telId} className="hover:bg-slate-800/30">
+                      <td className="px-3 py-2 font-mono text-amber-200 whitespace-nowrap">{telId}</td>
+                      <td className="px-3 py-2 font-mono text-[11px] text-slate-400 whitespace-nowrap">
+                        {String(tel.timestamp || '').replace('T', ' ').slice(0, 19)}Z
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <MaskedAccountTag accountId={tel.from} displayLabel={tel.fromUpi || null} />
+                          <ArrowRight className="h-3 w-3 text-slate-500" />
+                          <MaskedAccountTag accountId={tel.to} displayLabel={tel.toUpi || null} />
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono font-semibold text-slate-200 whitespace-nowrap">
+                        {formatCurrency(tel.amount)}
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                            origStatus === 'FAILED'
+                              ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                              : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                          }`}
+                        >
+                          {origStatus}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

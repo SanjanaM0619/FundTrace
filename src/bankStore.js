@@ -104,7 +104,10 @@ function recomputeBackendNotices({
 }) {
   const backendAccounts = toBackendAccounts(accounts).map((acc) => ({
     ...acc,
-    declaredMonthlyIncome: acc.declaredMonthlyIncome ?? 100000,
+    declaredMonthlyIncome:
+      acc.declaredMonthlyIncome === null || acc.externalSource === 'PAYDEMO' || acc.source === 'paydemo'
+        ? (typeof acc.declaredMonthlyIncome === 'number' ? acc.declaredMonthlyIncome : null)
+        : (acc.declaredMonthlyIncome ?? 100000),
     lastActiveDate: acc.lastActiveDate ?? '2026-01-01',
     // Preserve P2 status; never coerce dashboard SIMULATED_HOLD into P2 'frozen'
     status: acc.status === 'frozen' ? 'frozen' : (acc.status === 'dormant' ? 'dormant' : 'active')

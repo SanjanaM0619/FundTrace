@@ -1,6 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { Eye, FileText, Filter, Sparkles } from 'lucide-react';
 import { formatCurrency, getTypologyLabel } from '../utils/typology.js';
+import {
+  ALL_INVESTIGATION_CATEGORIES,
+  matchesInvestigationCategory
+} from '../utils/investigationCategories.js';
 import { MaskedAccountTag, TypologyBadge } from './TypologyBadge.jsx';
 
 const LEVEL_BADGES = {
@@ -45,6 +49,10 @@ function matchesReasonFilter(reasons = [], selectedReason) {
 
 export default function PriorityQueue({
   queue,
+  transactions = [],
+  sourceFilter = 'all',
+  selectedCategory = ALL_INVESTIGATION_CATEGORIES,
+  onResetCategory = null,
   selectedCaseId,
   newAlertCaseIds = new Set(),
   mlStatus = null,
@@ -97,16 +105,22 @@ export default function PriorityQueue({
     () =>
       sortedCases.filter(
         (item) =>
+          matchesInvestigationCategory(item, selectedCategory, transactions) &&
           matchesPriorityFilter(item.priorityLevel, selectedPriority) &&
           matchesReasonFilter(item.reasons, selectedReason)
       ),
-    [sortedCases, selectedPriority, selectedReason]
+    [sortedCases, selectedCategory, transactions, selectedPriority, selectedReason]
   );
 
   const filteredStandaloneAlerts = useMemo(() => {
     if (selectedPriority !== 'ALL') return [];
-    return standaloneMlAlerts.filter((al) => matchesReasonFilter(al.ruleNames, selectedReason));
-  }, [standaloneMlAlerts, selectedPriority, selectedReason]);
+    if (selectedCategory && selectedCategory !== ALL_INVESTIGATION_CATEGORIES) return [];
+    return standaloneMlAlerts.filter((al) => {
+      if (sourceFilter === 'paydemo' && al.externalSource !== 'PAYDEMO') return false;
+      if (sourceFilter === 'baseline' && al.externalSource === 'PAYDEMO') return false;
+      return matchesReasonFilter(al.ruleNames, selectedReason);
+    });
+  }, [standaloneMlAlerts, selectedPriority, selectedCategory, selectedReason, sourceFilter]);
 
   const totalRowCount = sortedCases.length + standaloneMlAlerts.length;
   const visibleRowCount = filteredCases.length + filteredStandaloneAlerts.length;
@@ -214,7 +228,35 @@ export default function PriorityQueue({
               {visibleRowCount === 0 ? (
                 <tr>
                   <td colSpan={11} className="px-4 py-8 text-center text-slate-400">
-                    No cases or account anomalies match the selected filters.
+                    {sourceFilter === 'paydemo' ? (
+                      <div className="space-y-2">
+                        <div className="font-semibold text-slate-200">No matching PayDemo cases</div>
+                        {selectedCategory && selectedCategory !== ALL_INVESTIGATION_CATEGORIES && onResetCategory && (
+                          <button
+                            type="button"
+                            onClick={onResetCategory}
+                            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-cyan-300 hover:bg-slate-800"
+                          >
+                            Reset Category
+                          </button>
+                        )}
+                      </div>
+                    ) : selectedCategory && selectedCategory !== ALL_INVESTIGATION_CATEGORIES ? (
+                      <div className="space-y-2">
+                        <div className="font-semibold text-slate-200">No cases in this category</div>
+                        {onResetCategory && (
+                          <button
+                            type="button"
+                            onClick={onResetCategory}
+                            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-cyan-300 hover:bg-slate-800"
+                          >
+                            Reset Category
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      'No cases or account anomalies match the selected filters.'
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -257,8 +299,13 @@ export default function PriorityQueue({
                           )}
                         </td>
                         <td className="px-3 py-2.5 font-mono font-semibold text-cyan-300 whitespace-nowrap">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             {item.caseId}
+                            {item.finding?.externalSource === 'PAYDEMO' && (
+                              <span className="rounded-full border border-violet-400/50 bg-violet-500/15 px-1.5 py-0.5 text-[9px] font-bold text-violet-200">
+                                PAYDEMO SIMULATED
+                              </span>
+                            )}
                             {isNewAlert && (
                               <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 animate-pulse">
                                 <Sparkles className="h-2.5 w-2.5" /> NEW

@@ -2,60 +2,82 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BellRing, Landmark, LogOut, Shield, X } from 'lucide-react';
 import initialTransactions from '../sample_data/transactions.json' with { type: 'json' };
 import { bankStore } from './bankStore.js';
-import { diffDetectionAlerts, runDetectionIntegration } from './integration/detectionAdapter.js';
+import { diffDetectionAlerts } from './integration/detectionAdapter.js';
+import {
+  mergeDatasetWithPayDemo,
+  paydemoConnector,
+  runSourceAwareDetection
+} from './integration/paydemoAdapter.js';
 import { buildPriorityQueue } from './integration/priorityAdapter.js';
 import { fetchFollowUpNotices } from './integration/noticeAdapter.js';
 import { getTypologyLabel, maskAccountId } from './utils/typology.js';
-import {
-  clearInvestigatorSession,
-  readInvestigatorSession,
-  writeInvestigatorSession
-} from './utils/demoAuth.js';
 import RoleSelectionScreen from './components/RoleSelectionScreen.jsx';
-import CustomerLoginScreen from './components/CustomerLoginScreen.jsx';
-import InvestigatorLoginScreen from './components/InvestigatorLoginScreen.jsx';
 import CustomerDashboard from './components/CustomerDashboard.jsx';
 import InvestigatorDashboard from './components/InvestigatorDashboard.jsx';
 import AccountDetailModal from './components/AccountDetailModal.jsx';
+import InvestigationWorkspace from './components/InvestigationWorkspace.jsx';
+import ErrorBoundary from './components/ErrorBoundary.jsx';
 import { AccountInspectContext } from './components/TypologyBadge.jsx';
 
 const BASELINE_TX_IDS = new Set(initialTransactions.map((t) => t.txId));
 
-function getInitialAuthSession(accounts = []) {
+function getDefaultCustomerAccountId(accounts = []) {
+  const first = accounts[0];
+  return first ? (first.accountId ?? first.id ?? 'A01') : 'A01';
+}
+
+function getInitialPortalSession(accounts = []) {
+  const defaultAccount = getDefaultCustomerAccountId(accounts);
   if (typeof window === 'undefined') {
-    return { screen: 'role', customerAccountId: null, investigatorUsername: null };
+    return { screen: 'role', customerAccountId: defaultAccount };
   }
   const params = new URLSearchParams(window.location.search);
   const view = params.get('view');
   const accountParam = params.get('account');
-  const savedOfficer = readInvestigatorSession();
 
   if (view === 'investigator') {
-    if (savedOfficer) {
-      return { screen: 'investigator', customerAccountId: null, investigatorUsername: savedOfficer };
-    }
-    return { screen: 'investigator-login', customerAccountId: null, investigatorUsername: null };
+    return { screen: 'investigator', customerAccountId: defaultAccount };
   }
   if (view === 'customer') {
     if (accountParam) {
       const upper = accountParam.trim().toUpperCase();
       const match = accounts.find((a) => String(a.accountId ?? a.id ?? '').toUpperCase() === upper);
       if (match) {
-        clearInvestigatorSession();
-        return { screen: 'customer', customerAccountId: match.accountId ?? match.id, investigatorUsername: null };
+        return { screen: 'customer', customerAccountId: match.accountId ?? match.id };
       }
     }
-    return { screen: 'customer-login', customerAccountId: null, investigatorUsername: null };
+    return { screen: 'customer', customerAccountId: defaultAccount };
   }
-  return { screen: 'role', customerAccountId: null, investigatorUsername: null };
+  return { screen: 'role', customerAccountId: defaultAccount };
+}
+
+function syncPortalUrl(screen, customerAccountId) {
+  if (typeof window === 'undefined' || !window.history?.replaceState) return;
+  try {
+    const base = window.location.pathname || '/';
+    if (screen === 'investigator') {
+      window.history.replaceState({}, '', `${base}?view=investigator`);
+    } else if (screen === 'customer') {
+      const qs = customerAccountId ? `?view=customer&account=${encodeURIComponent(customerAccountId)}` : '?view=customer';
+      window.history.replaceState({}, '', `${base}${qs}`);
+    } else {
+      window.history.replaceState({}, '', base);
+    }
+  } catch {
+    // Ignore history restriction in non-standard environments
+  }
 }
 
 export default function App() {
   const [storeState, setStoreState] = useState(() => bankStore.getState());
-  const [session, setSession] = useState(() => getInitialAuthSession(storeState.accounts));
+  const [paydemoState, setPaydemoState] = useState(() => paydemoConnector.getState());
+  const [sourceFilter, setSourceFilter] = useState('all'); // 'all' | 'baseline' | 'paydemo'
+  const [session, setSession] = useState(() => getInitialPortalSession(storeState.accounts));
   const [liveAlerts, setLiveAlerts] = useState([]);
   const [newNoticeAlert, setNewNoticeAlert] = useState(null);
   const [inspectedAccountId, setInspectedAccountId] = useState(null);
+  const [investigatorTab, setInvestigatorTab] = useState('queue');
+  const [workspaceAccountId, setWorkspaceAccountId] = useState(null);
 
   const prevFindingsRef = useRef(null);
   const prevNoticesLenRef = useRef(storeState.notices.length);
@@ -67,16 +89,45 @@ export default function App() {
     return unsubscribe;
   }, []);
 
+  useEffect(() => {
+    const unsubscribePayDemo = paydemoConnector.subscribe((nextPayDemoState) => {
+      setPaydemoState(nextPayDemoState);
+    });
+    return () => {
+      unsubscribePayDemo();
+      if (paydemoConnector.getState().enabled) {
+        paydemoConnector.disconnect();
+      }
+    };
+  }, []);
+
+  const mergedDataset = useMemo(
+    () =>
+      mergeDatasetWithPayDemo({
+        baselineAccounts: storeState.accounts,
+        baselineTransactions: storeState.transactions,
+        paydemoAccounts: paydemoState.accounts,
+        paydemoTransactions: paydemoState.settledTransactions
+      }),
+    [storeState.accounts, storeState.transactions, paydemoState.accounts, paydemoState.settledTransactions]
+  );
+
   const detectionOutput = useMemo(
     () =>
-      runDetectionIntegration({
-        accounts: storeState.accounts,
-        transactions: storeState.transactions,
-        config: storeState.thresholdConfig,
-        baselineTxIds: BASELINE_TX_IDS,
-        simulatedTime: storeState.simulatedTime
+      runSourceAwareDetection({
+        baselineAccounts: storeState.accounts,
+        baselineTransactions: storeState.transactions,
+        paydemoAccounts: paydemoState.accounts,
+        paydemoTransactions: paydemoState.settledTransactions,
+        config: storeState.thresholdConfig
       }),
-    [storeState.accounts, storeState.transactions, storeState.thresholdConfig, storeState.simulatedTime]
+    [
+      storeState.accounts,
+      storeState.transactions,
+      paydemoState.accounts,
+      paydemoState.settledTransactions,
+      storeState.thresholdConfig
+    ]
   );
 
   useEffect(() => {
@@ -103,16 +154,16 @@ export default function App() {
       buildPriorityQueue({
         findings: detectionOutput.findings,
         mlScores: detectionOutput.mlScores,
-        accounts: storeState.accounts,
-        transactions: storeState.transactions,
+        accounts: mergedDataset.accounts,
+        transactions: mergedDataset.transactions,
         simulatedTime: storeState.simulatedTime,
         caseStatusOverrides: storeState.caseStatuses
       }),
     [
       detectionOutput.findings,
       detectionOutput.mlScores,
-      storeState.accounts,
-      storeState.transactions,
+      mergedDataset.accounts,
+      mergedDataset.transactions,
       storeState.simulatedTime,
       storeState.caseStatuses
     ]
@@ -145,67 +196,47 @@ export default function App() {
   }
 
   function openRoleSelection() {
-    clearInvestigatorSession();
     setInspectedAccountId(null);
-    setSession({ screen: 'role', customerAccountId: null, investigatorUsername: null });
+    setWorkspaceAccountId(null);
+    const defaultId = getDefaultCustomerAccountId(storeState.accounts);
+    syncPortalUrl('role', defaultId);
+    setSession((prev) => ({ screen: 'role', customerAccountId: prev.customerAccountId || defaultId }));
   }
 
-  function openCustomerLogin() {
-    clearInvestigatorSession();
+  function openCustomerPortal(accountIdOverride = null) {
     setInspectedAccountId(null);
-    setSession({ screen: 'customer-login', customerAccountId: null, investigatorUsername: null });
+    setWorkspaceAccountId(null);
+    const targetAccountId =
+      accountIdOverride || session.customerAccountId || getDefaultCustomerAccountId(storeState.accounts);
+    syncPortalUrl('customer', targetAccountId);
+    setSession({ screen: 'customer', customerAccountId: targetAccountId });
   }
 
-  function openInvestigatorLogin() {
-    const existingOfficer = session.investigatorUsername || readInvestigatorSession();
-    if (existingOfficer) {
-      setSession({ screen: 'investigator', customerAccountId: null, investigatorUsername: existingOfficer });
-      return;
-    }
-    setSession({ screen: 'investigator-login', customerAccountId: null, investigatorUsername: null });
+  function openInvestigatorPortal() {
+    setInspectedAccountId(null);
+    setWorkspaceAccountId(null);
+    syncPortalUrl('investigator', null);
+    setSession((prev) => ({ ...prev, screen: 'investigator' }));
   }
 
   if (session.screen === 'role') {
     return (
-      <RoleSelectionScreen
-        onSelectCustomer={openCustomerLogin}
-        onSelectInvestigator={openInvestigatorLogin}
-      />
-    );
-  }
-
-  if (session.screen === 'customer-login') {
-    return (
-      <CustomerLoginScreen
-        accounts={storeState.accounts}
-        onAuthenticated={(accountId) => {
-          clearInvestigatorSession();
-          setSession({ screen: 'customer', customerAccountId: accountId, investigatorUsername: null });
-        }}
-        onBack={openRoleSelection}
-        onSwitchToInvestigator={openInvestigatorLogin}
-      />
-    );
-  }
-
-  if (session.screen === 'investigator-login' || (session.screen === 'investigator' && !session.investigatorUsername)) {
-    return (
-      <InvestigatorLoginScreen
-        accountsCount={storeState.accounts.length}
-        transactionsCount={storeState.transactions.length}
-        onEnterWorkbench={(username) => {
-          writeInvestigatorSession(username);
-          setSession({ screen: 'investigator', customerAccountId: null, investigatorUsername: username });
-        }}
-        onBack={openRoleSelection}
-        onSwitchToCustomer={openCustomerLogin}
-      />
+      <ErrorBoundary onReset={openRoleSelection}>
+        <RoleSelectionScreen
+          onSelectCustomer={() => openCustomerPortal()}
+          onSelectInvestigator={openInvestigatorPortal}
+        />
+      </ErrorBoundary>
     );
   }
 
   if (session.screen === 'customer') {
+    const activeCustomerAccountId =
+      session.customerAccountId || getDefaultCustomerAccountId(storeState.accounts);
+
     return (
-      <div className="min-h-screen bg-slate-50 text-slate-900">
+      <ErrorBoundary onReset={openRoleSelection}>
+        <div className="min-h-screen bg-slate-50 text-slate-900">
         <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
             <div className="flex items-center gap-3">
@@ -215,7 +246,7 @@ export default function App() {
               <div>
                 <div className="text-sm font-bold text-slate-900 tracking-tight">FundTrace Banking</div>
                 <div className="text-[11px] text-slate-500 font-mono">
-                  Account {maskAccountId(session.customerAccountId)}
+                  Account {maskAccountId(activeCustomerAccountId)}
                 </div>
               </div>
             </div>
@@ -226,11 +257,11 @@ export default function App() {
               </span>
               <button
                 type="button"
-                onClick={openInvestigatorLogin}
+                onClick={openInvestigatorPortal}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
               >
                 <Shield className="h-3.5 w-3.5 text-indigo-600" />
-                Investigator Login
+                Investigator Portal
               </button>
               <button
                 type="button"
@@ -238,7 +269,7 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-100 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-200"
               >
                 <LogOut className="h-3.5 w-3.5" />
-                Sign Out
+                Exit Portal
               </button>
             </div>
           </div>
@@ -246,11 +277,12 @@ export default function App() {
 
         <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
           <CustomerDashboard
-            authenticatedAccountId={session.customerAccountId}
+            authenticatedAccountId={activeCustomerAccountId}
             accounts={storeState.accounts}
             transactions={storeState.transactions}
             simulatedTime={storeState.simulatedTime}
             totalSystemMoney={storeState.totalSystemMoney}
+            onSelectAccount={(nextId) => openCustomerPortal(nextId)}
             onSubmitTransfer={(payload) => bankStore.submitTransfer(payload)}
             onResetDemo={() => {
               setLiveAlerts([]);
@@ -258,15 +290,41 @@ export default function App() {
               bankStore.resetDemo();
             }}
             onAdvanceTime={(mins) => bankStore.advanceTime(mins)}
-            onSignOut={openCustomerLogin}
+            onSignOut={openRoleSelection}
           />
         </main>
       </div>
+      </ErrorBoundary>
+    );
+  }
+
+  if (session.screen === 'investigator' && workspaceAccountId) {
+    return (
+      <ErrorBoundary onReset={openRoleSelection}>
+        <AccountInspectContext.Provider value={setInspectedAccountId}>
+          <InvestigationWorkspace
+            accountId={workspaceAccountId}
+            accounts={mergedDataset.accounts}
+            transactions={mergedDataset.transactions}
+            findings={detectionOutput.findings}
+            paydemoState={paydemoState}
+            onSelectAccount={(nextId) => setWorkspaceAccountId(nextId)}
+            onBackToEvidence={() => {
+              setWorkspaceAccountId(null);
+              setInvestigatorTab('evidence');
+            }}
+            onOpenCustomerPortal={() => openCustomerPortal()}
+            onExitPortal={openRoleSelection}
+            onRecordAudit={(payload) => bankStore.recordAuditEvent(payload)}
+          />
+        </AccountInspectContext.Provider>
+      </ErrorBoundary>
     );
   }
 
   return (
-    <AccountInspectContext.Provider value={setInspectedAccountId}>
+    <ErrorBoundary onReset={openRoleSelection}>
+      <AccountInspectContext.Provider value={setInspectedAccountId}>
       <div className="min-h-screen bg-slate-950 text-slate-100">
         {/* Top Bar */}
         <header className="no-print sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
@@ -278,10 +336,7 @@ export default function App() {
               <div>
                 <span className="text-sm font-bold text-white tracking-tight">FundTrace Investigator</span>
                 <span className="ml-2 hidden sm:inline rounded-md border border-slate-800 bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
-                  BANK &amp; COMPLIANCE PORTAL
-                </span>
-                <span className="ml-2 hidden md:inline rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
-                  {session.investigatorUsername}
+                  BANK &amp; COMPLIANCE PORTAL (DEMO)
                 </span>
               </div>
             </div>
@@ -292,17 +347,17 @@ export default function App() {
               </span>
               <button
                 type="button"
-                onClick={openCustomerLogin}
+                onClick={() => openCustomerPortal()}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1 font-medium text-slate-300 hover:border-slate-700 hover:text-white"
               >
-                <Landmark className="h-3.5 w-3.5 text-cyan-400" /> Customer Login
+                <Landmark className="h-3.5 w-3.5 text-cyan-400" /> Customer Portal
               </button>
               <button
                 type="button"
                 onClick={openRoleSelection}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1 font-medium text-slate-300 hover:border-slate-700 hover:text-white"
               >
-                <LogOut className="h-3.5 w-3.5" /> Logout
+                <LogOut className="h-3.5 w-3.5" /> Exit Portal
               </button>
             </div>
           </div>
@@ -335,8 +390,8 @@ export default function App() {
 
           <section>
             <InvestigatorDashboard
-              accounts={storeState.accounts}
-              transactions={storeState.transactions}
+              accounts={mergedDataset.accounts}
+              transactions={mergedDataset.transactions}
               simulatedTime={storeState.simulatedTime}
               priorityQueue={priorityQueue}
               findings={detectionOutput.findings}
@@ -347,36 +402,49 @@ export default function App() {
               thresholdConfig={storeState.thresholdConfig}
               newAlertCaseIds={newAlertCaseIds}
               newNoticeAlert={newNoticeAlert}
+              paydemoState={paydemoState}
+              activeTab={investigatorTab}
+              onChangeTab={setInvestigatorTab}
+              sourceFilter={sourceFilter}
+              onChangeSourceFilter={setSourceFilter}
+              onPayDemoConnect={(url) => paydemoConnector.connect(url)}
+              onPayDemoDisconnect={() => paydemoConnector.disconnect()}
               onDismissNoticeAlert={() => setNewNoticeAlert(null)}
-              onUpdateCaseStatus={(caseId, status) =>
-                bankStore.updateCaseStatus(caseId, status, session.investigatorUsername)
-              }
-              onRespondToNotice={(payload) =>
-                bankStore.respondToNotice({ ...payload, actor: session.investigatorUsername })
-              }
+              onUpdateCaseStatus={(caseId, status) => bankStore.updateCaseStatus(caseId, status)}
+              onRespondToNotice={(payload) => bankStore.respondToNotice(payload)}
               onSimulateFollowUpNotice={handleSimulateFollowUpNotice}
-              onImportCsvRows={(rows) => bankStore.addCsvTransactions(rows, session.investigatorUsername)}
-              onUpdateThresholdConfig={(patch) =>
-                bankStore.updateThresholdConfig(patch, session.investigatorUsername)
-              }
-              onRecordAudit={(payload) =>
-                bankStore.recordAuditEvent({ actor: session.investigatorUsername, ...payload })
-              }
+              onImportCsvRows={(rows) => bankStore.addCsvTransactions(rows)}
+              onUpdateThresholdConfig={(patch) => bankStore.updateThresholdConfig(patch)}
+              onRecordAudit={(payload) => bankStore.recordAuditEvent(payload)}
             />
           </section>
         </main>
 
         <AccountDetailModal
           accountId={inspectedAccountId}
-          accounts={storeState.accounts}
-          transactions={storeState.transactions}
+          accounts={mergedDataset.accounts}
+          transactions={mergedDataset.transactions}
           findings={detectionOutput.findings}
           notices={storeState.notices}
           auditLog={storeState.auditLog}
           onClose={() => setInspectedAccountId(null)}
           onSelectAccount={(id) => setInspectedAccountId(id)}
+          onRecordAudit={(payload) => bankStore.recordAuditEvent(payload)}
+          onOpenInvestigationWorkspace={
+            investigatorTab === 'evidence'
+              ? (id) => {
+                  setInspectedAccountId(null);
+                  setWorkspaceAccountId(id);
+                }
+              : undefined
+          }
+          onLaunchWorkspace={(id) => {
+            setInspectedAccountId(null);
+            setWorkspaceAccountId(id);
+          }}
         />
       </div>
     </AccountInspectContext.Provider>
+    </ErrorBoundary>
   );
 }

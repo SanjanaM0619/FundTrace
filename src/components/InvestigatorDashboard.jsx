@@ -14,6 +14,10 @@ import {
 } from 'lucide-react';
 import sharedData from '../data/data.json' with { type: 'json' };
 import PriorityQueue from './PriorityQueue.jsx';
+import {
+  ALL_INVESTIGATION_CATEGORIES,
+  INVESTIGATION_CATEGORIES
+} from '../utils/investigationCategories.js';
 import TransactionLedgerView, { sortTransactionsNewestFirst } from './TransactionLedgerView.jsx';
 import EvidenceView from './EvidenceView.jsx';
 import ReportView from './ReportView.jsx';
@@ -23,8 +27,13 @@ import CsvUpload from './CsvUpload.jsx';
 import ThresholdControls from './ThresholdControls.jsx';
 import AuditLog from './AuditLog.jsx';
 import FraudGymPanel from './FraudGymPanel.jsx';
+import PayDemoFeedPanel from './PayDemoFeedPanel.jsx';
 import { MaskedAccountTag } from './TypologyBadge.jsx';
 import { formatCurrency } from '../utils/typology.js';
+import {
+  buildPayDemoLiveGraphFinding,
+  filterTransactionsBySource
+} from '../integration/paydemoAdapter.js';
 
 const BASELINE_LEDGER_TX_IDS = new Set(
   (sharedData.transactions || []).map((tx) => tx.txId ?? tx.id).filter(Boolean)
@@ -55,6 +64,13 @@ export default function InvestigatorDashboard({
   thresholdConfig,
   newAlertCaseIds,
   newNoticeAlert,
+  paydemoState = null,
+  activeTab: controlledTab,
+  onChangeTab,
+  sourceFilter: controlledSourceFilter,
+  onChangeSourceFilter,
+  onPayDemoConnect,
+  onPayDemoDisconnect,
   onDismissNoticeAlert,
   onUpdateCaseStatus,
   onRespondToNotice,
@@ -63,16 +79,85 @@ export default function InvestigatorDashboard({
   onUpdateThresholdConfig,
   onRecordAudit
 }) {
-  const [activeTab, setActiveTab] = useState('queue');
+  const [internalTab, setInternalTab] = useState('queue');
+  const activeTab = controlledTab ?? internalTab;
+  const setActiveTab = onChangeTab ?? setInternalTab;
+  const [selectedCategory, setSelectedCategory] = useState(ALL_INVESTIGATION_CATEGORIES);
+  const [internalSourceFilter, setInternalSourceFilter] = useState('all');
+  const sourceFilter = controlledSourceFilter ?? internalSourceFilter;
+  const setSourceFilter = onChangeSourceFilter ?? setInternalSourceFilter;
   const [selectedCaseId, setSelectedCaseId] = useState(priorityQueue[0]?.caseId || findings[0]?.caseId || null);
   const [selectedNoticeId, setSelectedNoticeId] = useState(notices[0]?.noticeId || null);
 
+  const sourceFilteredPriorityQueue = useMemo(() => {
+    if (sourceFilter === 'paydemo') {
+      return priorityQueue.filter((item) => item.finding?.externalSource === 'PAYDEMO');
+    }
+    if (sourceFilter === 'baseline') {
+      return priorityQueue.filter((item) => item.finding?.externalSource !== 'PAYDEMO');
+    }
+    return priorityQueue;
+  }, [priorityQueue, sourceFilter]);
+
+  const sourceFilteredFindings = useMemo(() => {
+    if (sourceFilter === 'paydemo') {
+      return findings.filter((f) => f?.externalSource === 'PAYDEMO');
+    }
+    if (sourceFilter === 'baseline') {
+      return findings.filter((f) => f?.externalSource !== 'PAYDEMO');
+    }
+    return findings;
+  }, [findings, sourceFilter]);
+
+  const sourceFilteredMlStatus = useMemo(() => {
+    if (!mlStatus) return mlStatus;
+    const rawAlerts = Array.isArray(mlStatus.mlAlerts) ? mlStatus.mlAlerts : [];
+    const filteredAlerts =
+      sourceFilter === 'paydemo'
+        ? rawAlerts.filter((a) => a?.externalSource === 'PAYDEMO')
+        : sourceFilter === 'baseline'
+          ? rawAlerts.filter((a) => a?.externalSource !== 'PAYDEMO')
+          : rawAlerts;
+    return {
+      ...mlStatus,
+      mlAlerts: filteredAlerts
+    };
+  }, [mlStatus, sourceFilter]);
+
+  const livePayDemoEvidenceFinding = useMemo(() => {
+    const pdAccounts = accounts.filter(
+      (a) => a?.externalSource === 'PAYDEMO' || a?.source === 'paydemo' || String(a?.accountId ?? a?.id ?? '').startsWith('PD-')
+    );
+    const pdTransactions = transactions.filter(
+      (t) => t?.externalSource === 'PAYDEMO' || t?.source === 'paydemo' || String(t?.txId ?? t?.id ?? '').startsWith('PD-')
+    );
+    return buildPayDemoLiveGraphFinding(pdAccounts, pdTransactions);
+  }, [accounts, transactions]);
+
+  const evidenceAvailableFindings = useMemo(() => {
+    if (sourceFilter === 'baseline') {
+      return sourceFilteredFindings;
+    }
+    if (!livePayDemoEvidenceFinding) {
+      return sourceFilteredFindings;
+    }
+    const alreadyHas = sourceFilteredFindings.some((f) => f.caseId === livePayDemoEvidenceFinding.caseId);
+    return alreadyHas ? sourceFilteredFindings : [...sourceFilteredFindings, livePayDemoEvidenceFinding];
+  }, [sourceFilter, sourceFilteredFindings, livePayDemoEvidenceFinding]);
+
   const selectedPriorityItem =
-    priorityQueue.find((p) => p.caseId === selectedCaseId) || priorityQueue[0] || null;
+    sourceFilteredPriorityQueue.find((p) => p.caseId === selectedCaseId) ||
+    sourceFilteredPriorityQueue[0] ||
+    null;
   const selectedFinding =
+    sourceFilteredFindings.find((f) => f.caseId === selectedCaseId) ||
     selectedPriorityItem?.finding ||
-    findings.find((f) => f.caseId === selectedCaseId) ||
-    findings[0] ||
+    sourceFilteredFindings[0] ||
+    null;
+  const selectedEvidenceFinding =
+    evidenceAvailableFindings.find((f) => f.caseId === selectedCaseId) ||
+    selectedPriorityItem?.finding ||
+    evidenceAvailableFindings[0] ||
     null;
 
   const totalTransactionVolume = transactions.reduce((sum, tx) => sum + Number(tx.amount || 0), 0);
@@ -85,7 +170,14 @@ export default function InvestigatorDashboard({
     (item) => item.priorityLevel === 'CRITICAL' || item.priorityLevel === 'HIGH'
   ).length;
   const pendingNoticesCount = notices.filter((n) => n.status === 'SENT').length;
-  const recentSortedTransactions = useMemo(() => sortTransactionsNewestFirst(transactions), [transactions]);
+  const sourceFilteredTransactions = useMemo(
+    () => filterTransactionsBySource(transactions, sourceFilter, BASELINE_LEDGER_TX_IDS),
+    [transactions, sourceFilter]
+  );
+  const recentSortedTransactions = useMemo(
+    () => sortTransactionsNewestFirst(sourceFilteredTransactions),
+    [sourceFilteredTransactions]
+  );
   const liveTransactions = useMemo(
     () => recentSortedTransactions.filter((tx) => !BASELINE_LEDGER_TX_IDS.has(tx.txId ?? tx.id)),
     [recentSortedTransactions]
@@ -125,9 +217,9 @@ export default function InvestigatorDashboard({
             const isActive = activeTab === item.id;
             const badge =
               item.id === 'queue'
-                ? priorityQueue.length
+                ? sourceFilteredPriorityQueue.length
                 : item.id === 'transactions'
-                  ? transactions.length
+                  ? sourceFilteredTransactions.length
                   : item.id === 'inbox'
                     ? notices.length
                     : item.id === 'audit'
@@ -159,20 +251,26 @@ export default function InvestigatorDashboard({
           })}
         </div>
 
-        {/* Active Case Selector */}
+        {/* Investigation Category Selector */}
         <div className="rounded-2xl border border-slate-800/90 bg-slate-900/60 p-3 space-y-1.5">
           <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            Active Case
+            Active Case Category
           </div>
           <select
             aria-label="Active Investigator Case Selector"
-            value={selectedFinding?.caseId || ''}
-            onChange={(e) => openCaseTab(e.target.value, activeTab === 'queue' ? 'evidence' : activeTab)}
+            value={selectedCategory}
+            onChange={(e) => {
+              setSelectedCategory(e.target.value);
+              if (activeTab !== 'queue') {
+                setActiveTab('queue');
+              }
+            }}
             className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 font-mono text-xs text-cyan-300"
           >
-            {priorityQueue.map((item) => (
-              <option key={item.caseId} value={item.caseId}>
-                {item.caseId} • {item.priorityLevel}
+            <option value={ALL_INVESTIGATION_CATEGORIES}>All Categories</option>
+            {INVESTIGATION_CATEGORIES.map((category) => (
+              <option key={category} value={category}>
+                {category}
               </option>
             ))}
           </select>
@@ -217,6 +315,14 @@ export default function InvestigatorDashboard({
           </div>
         </div>
 
+        <PayDemoFeedPanel
+          paydemoState={paydemoState}
+          sourceFilter={sourceFilter}
+          onChangeSourceFilter={setSourceFilter}
+          onConnect={onPayDemoConnect}
+          onDisconnect={onPayDemoDisconnect}
+        />
+
         {activeTab === 'queue' && (
           <div className="space-y-4">
             <div className="rounded-2xl border border-slate-800/90 bg-slate-900/60 p-4 space-y-3">
@@ -252,24 +358,31 @@ export default function InvestigatorDashboard({
                   <tbody className="divide-y divide-slate-800/60">
                     {recentFeedPreview.map((tx) => {
                       const txId = tx.txId ?? tx.id;
+                      const isPayDemo = tx.externalSource === 'PAYDEMO' || tx.source === 'paydemo';
                       const isLive = !BASELINE_LEDGER_TX_IDS.has(txId);
                       return (
                         <tr key={txId} className={isLive ? 'bg-cyan-500/5' : ''}>
                           <td className="py-2 pr-3 font-mono font-semibold text-cyan-300 whitespace-nowrap">
                             <span className="inline-flex items-center gap-1.5">
                               {txId}
-                              {isLive && (
-                                <span className="inline-flex items-center gap-0.5 rounded-full border border-emerald-400/50 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
-                                  <Sparkles className="h-2.5 w-2.5" /> LIVE
+                              {isPayDemo ? (
+                                <span className="inline-flex items-center gap-0.5 rounded-full border border-violet-400/50 bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-bold text-violet-200">
+                                  PAYDEMO SIMULATED
                                 </span>
+                              ) : (
+                                isLive && (
+                                  <span className="inline-flex items-center gap-0.5 rounded-full border border-emerald-400/50 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                                    <Sparkles className="h-2.5 w-2.5" /> LIVE
+                                  </span>
+                                )
                               )}
                             </span>
                           </td>
                           <td className="py-2 pr-3 whitespace-nowrap">
                             <span className="inline-flex items-center gap-1.5">
-                              <MaskedAccountTag accountId={tx.from} />
+                              <MaskedAccountTag accountId={tx.from} displayLabel={tx.fromUpi || null} />
                               <ArrowRight className="h-3 w-3 text-slate-500" />
-                              <MaskedAccountTag accountId={tx.to} />
+                              <MaskedAccountTag accountId={tx.to} displayLabel={tx.toUpi || null} />
                             </span>
                           </td>
                           <td className="py-2 pr-3 text-right font-mono font-semibold tabular-nums text-white whitespace-nowrap">
@@ -279,8 +392,15 @@ export default function InvestigatorDashboard({
                             {tx.channel}
                           </td>
                           <td className="py-2 pr-3 whitespace-nowrap">
-                            <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-emerald-300">
-                              {tx.status ?? 'settled'}
+                            <span className="inline-flex items-center gap-1">
+                              <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-emerald-300">
+                                {tx.status ?? 'settled'}
+                              </span>
+                              {isPayDemo && tx.originalStatus && (
+                                <span className="rounded border border-violet-500/40 bg-violet-500/10 px-1 py-0.5 font-mono text-[9px] font-semibold text-violet-200">
+                                  {tx.originalStatus}
+                                </span>
+                              )}
                             </span>
                           </td>
                           <td className="py-2 font-mono text-[11px] text-slate-400 whitespace-nowrap">
@@ -295,10 +415,14 @@ export default function InvestigatorDashboard({
             </div>
 
             <PriorityQueue
-              queue={priorityQueue}
+              queue={sourceFilteredPriorityQueue}
+              transactions={sourceFilteredTransactions}
+              sourceFilter={sourceFilter}
+              selectedCategory={selectedCategory}
+              onResetCategory={() => setSelectedCategory(ALL_INVESTIGATION_CATEGORIES)}
               selectedCaseId={selectedFinding?.caseId}
               newAlertCaseIds={newAlertCaseIds}
-              mlStatus={mlStatus}
+              mlStatus={sourceFilteredMlStatus}
               onSelectCase={(caseId) => {
                 setSelectedCaseId(caseId);
                 onRecordAudit?.({ action: 'CASE_OPENED', targetId: caseId });
@@ -315,15 +439,21 @@ export default function InvestigatorDashboard({
             transactions={transactions}
             findings={findings}
             baselineTxIds={BASELINE_LEDGER_TX_IDS}
+            sourceFilter={sourceFilter}
+            onChangeSourceFilter={setSourceFilter}
+            telemetryEvents={paydemoState?.telemetryEvents || []}
             onOpenCaseEvidence={(caseId) => openCaseTab(caseId, 'evidence')}
           />
         )}
 
         {activeTab === 'evidence' && (
           <EvidenceView
-            finding={selectedFinding}
+            finding={selectedEvidenceFinding}
+            availableFindings={evidenceAvailableFindings}
+            onSelectFinding={(caseId) => setSelectedCaseId(caseId)}
+            sourceFilter={sourceFilter}
             accounts={accounts}
-            transactions={transactions}
+            transactions={sourceFilteredTransactions}
             onRecordAudit={onRecordAudit}
           />
         )}

@@ -86,23 +86,27 @@ export default function AuditLog({ auditLog = [] }) {
                 </td>
               </tr>
             ) : (
-              [...auditLog].reverse().map((entry) => (
-                <tr key={entry.eventId} className="hover:bg-slate-800/30">
-                  <td className="px-3 py-2 font-mono text-cyan-300">{entry.eventId}</td>
-                  <td className="px-3 py-2 font-mono text-[11px] text-slate-400">
-                    {entry.timestamp.slice(11, 19)}Z
-                  </td>
-                  <td className="px-3 py-2 font-mono text-slate-200">{entry.actor}</td>
-                  <td className="px-3 py-2 font-mono text-[11px] text-slate-200">{entry.action}</td>
-                  <td className="px-3 py-2 font-mono text-slate-300">{entry.targetId || '-'}</td>
-                  <td className="px-3 py-2 font-mono text-[11px] text-slate-500">
-                    {entry.prevHash === 'GENESIS' ? 'GENESIS' : `${entry.prevHash.slice(0, 10)}…`}
-                  </td>
-                  <td className="px-3 py-2 font-mono text-[11px] text-emerald-300">
-                    {entry.currentHash.slice(0, 14)}…
-                  </td>
-                </tr>
-              ))
+              [...auditLog].reverse().map((entry, idx) => {
+                const tsStr = String(entry?.timestamp ?? '');
+                const timeCell = tsStr.length >= 19 ? `${tsStr.slice(11, 19)}Z` : tsStr || 'N/A';
+                const prevStr = String(entry?.prevHash ?? '');
+                const currStr = String(entry?.currentHash ?? '');
+                return (
+                  <tr key={entry?.eventId || `aud-${idx}`} className="hover:bg-slate-800/30">
+                    <td className="px-3 py-2 font-mono text-cyan-300">{entry?.eventId || '-'}</td>
+                    <td className="px-3 py-2 font-mono text-[11px] text-slate-400">{timeCell}</td>
+                    <td className="px-3 py-2 font-mono text-slate-200">{entry?.actor || '-'}</td>
+                    <td className="px-3 py-2 font-mono text-[11px] text-slate-200">{entry?.action || '-'}</td>
+                    <td className="px-3 py-2 font-mono text-slate-300">{entry?.targetId || '-'}</td>
+                    <td className="px-3 py-2 font-mono text-[11px] text-slate-500">
+                      {prevStr === 'GENESIS' ? 'GENESIS' : prevStr ? `${prevStr.slice(0, 10)}…` : '-'}
+                    </td>
+                    <td className="px-3 py-2 font-mono text-[11px] text-emerald-300">
+                      {currStr ? `${currStr.slice(0, 14)}…` : '-'}
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>

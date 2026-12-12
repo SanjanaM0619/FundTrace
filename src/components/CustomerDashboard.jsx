@@ -36,6 +36,7 @@ export default function CustomerDashboard({
   accounts = [],
   transactions = [],
   simulatedTime,
+  onSelectAccount,
   onSubmitTransfer,
   onResetDemo,
   onAdvanceTime,
@@ -215,6 +216,27 @@ export default function CustomerDashboard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          {accounts.length > 0 && onSelectAccount && (
+            <select
+              aria-label="Demo Customer Account"
+              value={accountId}
+              onChange={(e) => {
+                resetSendForm(false);
+                setDemoFeedback(null);
+                onSelectAccount(e.target.value);
+              }}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-[11px] font-semibold text-slate-700 focus:border-teal-600 focus:outline-none"
+            >
+              {accounts.map((acc) => {
+                const id = acc.accountId ?? acc.id;
+                return (
+                  <option key={id} value={id}>
+                    {id} • {acc.holderName || acc.name || 'Account'}
+                  </option>
+                );
+              })}
+            </select>
+          )}
           <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-[11px] text-slate-600">
             <Clock className="h-3.5 w-3.5 text-teal-600" />
             {new Date(simulatedTime).toISOString().slice(11, 19)}Z

@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, FileWarning, Inbox, ShieldCheck, X } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, FileWarning, Inbox, Scale, ShieldCheck, X } from 'lucide-react';
 import { getAccountOnlyData } from '../utils/accountFilter.js';
-import { formatCurrency, maskAccountId } from '../utils/typology.js';
+import { formatAccountDisplayLabel, formatCurrency, maskAccountId } from '../utils/typology.js';
 import { TypologyBadge } from './TypologyBadge.jsx';
+import AccountInvestigatePanel from './AccountInvestigatePanel.jsx';
 
 export default function AccountDetailModal({
   accountId,
@@ -12,9 +13,13 @@ export default function AccountDetailModal({
   notices,
   auditLog,
   onClose,
-  onSelectAccount
+  onSelectAccount,
+  decisionStore = undefined,
+  onRecordAudit = undefined,
+  onOpenInvestigationWorkspace = undefined,
+  onLaunchWorkspace = undefined
 }) {
-  const [section, setSection] = useState('transactions'); // 'transactions' | 'cases' | 'notices' | 'audit'
+  const [section, setSection] = useState('transactions'); // 'transactions' | 'cases' | 'notices' | 'audit' | 'investigate'
   const [txDirection, setTxDirection] = useState('all'); // 'all' | 'sent' | 'received'
 
   useEffect(() => {
@@ -70,15 +75,54 @@ export default function AccountDetailModal({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-5 py-4 bg-slate-950/80">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="rounded-lg bg-cyan-500/15 border border-cyan-500/40 px-2.5 py-1 font-mono text-sm font-bold text-cyan-300">
-              {accountId}
+              {account?.externalSource === 'PAYDEMO' ? formatAccountDisplayLabel(accountId, account) : accountId}
             </span>
-            <span className="font-mono text-xs text-slate-400">({maskAccountId(accountId)})</span>
+            <span className="font-mono text-xs text-slate-400">
+              ({account?.externalSource === 'PAYDEMO' ? accountId : maskAccountId(accountId)})
+            </span>
+            {account?.externalSource === 'PAYDEMO' && (
+              <span className="rounded-full border border-violet-400/50 bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-200">
+                PAYDEMO SIMULATED
+              </span>
+            )}
             {account && (
               <>
                 <span className="text-sm font-semibold text-white">{account.holderName}</span>
                 <span className="rounded-full border border-slate-700 bg-slate-800 px-2.5 py-0.5 text-[11px] text-slate-200">
                   {account.status}
                 </span>
+                <button
+                  type="button"
+                  data-testid="account-investigate-btn"
+                  onClick={() => {
+                    if (typeof onOpenInvestigationWorkspace === 'function') {
+                      onOpenInvestigationWorkspace(accountId, data?.findings || []);
+                      onClose?.();
+                    } else {
+                      setSection((prev) => (prev === 'investigate' ? 'transactions' : 'investigate'));
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-0.5 text-[11px] font-bold tracking-wide transition ${
+                    section === 'investigate'
+                      ? 'border-indigo-400 bg-indigo-500/25 text-indigo-100'
+                      : 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25'
+                  }`}
+                >
+                  <Scale className="h-3 w-3" /> INVESTIGATE
+                </button>
+                {typeof onLaunchWorkspace === 'function' && typeof onOpenInvestigationWorkspace !== 'function' && (
+                  <button
+                    type="button"
+                    data-testid="account-open-workspace-btn"
+                    onClick={() => {
+                      onLaunchWorkspace(accountId, data?.findings || []);
+                      onClose?.();
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
+                  >
+                    Officer Console
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -228,7 +272,7 @@ export default function AccountDetailModal({
                               onClick={() => onSelectAccount?.(peerId)}
                               className="font-mono text-cyan-300 underline decoration-cyan-500/40 hover:text-cyan-200"
                             >
-                              {peerId}
+                              {formatAccountDisplayLabel(peerId)}
                             </button>
                           </td>
                           <td className="px-3 py-2">{tx.channel}</td>
@@ -330,6 +374,19 @@ export default function AccountDetailModal({
                 ))
               )}
             </div>
+          )}
+
+          {section === 'investigate' && (
+            <AccountInvestigatePanel
+              accountId={accountId}
+              account={account}
+              accounts={accounts}
+              transactions={transactions}
+              accountFindings={data.findings}
+              findings={findings}
+              decisionStore={decisionStore}
+              onRecordAudit={onRecordAudit}
+            />
           )}
         </div>
       </div>
