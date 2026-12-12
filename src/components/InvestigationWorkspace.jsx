@@ -1039,25 +1039,8 @@ export default function InvestigationWorkspace({
               </div>
 
               {/* Layered Fund Tank */}
-              <div className="space-y-1.5">
-                <div className="h-7 w-full overflow-hidden rounded-xl border border-slate-700 bg-slate-950 flex">
-                  <div
-                    style={{ width: `${provablePct}%` }}
-                    title={`Provable: ${formatInr(holdSummary.provable)}`}
-                    className="bg-rose-500/80 transition-all duration-300"
-                  />
-                  <div
-                    style={{ width: `${contestedPct}%` }}
-                    title={`Contested: ${formatInr(holdSummary.contested)}`}
-                    className="bg-amber-400/80 transition-all duration-300"
-                  />
-                  <div
-                    style={{ width: `${freePct}%` }}
-                    title={`Free to Customer: ${formatInr(holdSummary.free)}`}
-                    className="bg-emerald-500/70 transition-all duration-300"
-                  />
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs pt-1">
+              <div className="flex items-stretch gap-3 pt-1">
+                <div className="flex-1 min-w-0 grid grid-cols-1 gap-2 text-xs">
                   <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-2.5">
                     <div className="text-[10px] text-rose-200">Provable Disputed Floor</div>
                     <div className="font-mono text-sm font-bold text-rose-300">{formatInr(holdSummary.provable)}</div>
@@ -1076,6 +1059,23 @@ export default function InvestigationWorkspace({
                       {balanceHistoryUnavailable ? 'Unavailable' : formatInr(holdSummary.free)}
                     </div>
                   </div>
+                </div>
+                <div className="w-7 shrink-0 overflow-hidden rounded-xl border border-slate-700 bg-slate-950 flex flex-col">
+                  <div
+                    style={{ flexBasis: 0, flexGrow: provablePct }}
+                    title={`Provable: ${formatInr(holdSummary.provable)}`}
+                    className="w-full bg-rose-500/80 transition-all duration-300"
+                  />
+                  <div
+                    style={{ flexBasis: 0, flexGrow: contestedPct }}
+                    title={`Contested: ${formatInr(holdSummary.contested)}`}
+                    className="w-full bg-amber-400/80 transition-all duration-300"
+                  />
+                  <div
+                    style={{ flexBasis: 0, flexGrow: freePct }}
+                    title={`Free to Customer: ${formatInr(holdSummary.free)}`}
+                    className="w-full bg-emerald-500/70 transition-all duration-300"
+                  />
                 </div>
               </div>
 
